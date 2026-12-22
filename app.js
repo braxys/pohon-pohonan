@@ -244,23 +244,23 @@ const SPIRAL_TURNS = 5.2;
 const BGM_DEFAULT_SRC = encodeURI("./Mariah Carey  - All I Want For Christmas Is You_[cut_104sec].mp3");
 const SFX_CONFIG = {
   ground: {
-    src: encodeURI("./magic-spell-descending-glissando-brukowskij-short-spectrasound-descending-gliss-1-0m05s.mp3"),
+    src: encodeURI("./sfx/magic-spell-descending-glissando-brukowskij-short-spectrasound-descending-gliss-1-0m05s.mp3"),
     volume: 0.55,
   },
   build: {
-    src: encodeURI("./chisper-whoosh-magic-sparkle-641747.mp3"),
+    src: encodeURI("./sfx/chisper-whoosh-magic-sparkle-641747.mp3"),
     volume: 0.65,
   },
   lights: {
-    src: encodeURI("./vadim_makes_sound-fantasy-healing-spell-soft-magic-chime-2-546564.mp3"),
+    src: encodeURI("./sfx/vadim_makes_sound-fantasy-healing-spell-soft-magic-chime-2-546564.mp3"),
     volume: 0.60,
   },
   gifts: {
-    src: encodeURI("./organic-pop-roy-s-noise-1-00-02.mp3"),
+    src: encodeURI("./sfx/organic-pop-roy-s-noise-1-00-02.mp3"),
     volume: 0.68,
   },
   reindeer: {
-    src: encodeURI("./santas-sleigh-flyby-magical-christmas-transition-flow-state-christmas-santa-passing-by-1-0m07s.mp3"),
+    src: encodeURI("./sfx/santas-sleigh-flyby-magical-christmas-transition-flow-state-christmas-santa-passing-by-1-0m07s.mp3"),
     volume: 0.66,
   },
 };
