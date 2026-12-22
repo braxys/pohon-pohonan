@@ -2893,44 +2893,44 @@ const STORY_COPY = {
   0: {
     tag: "✦ MALAM SUNYI ✦",
     title: "Wah, ada apa di balik gelap ini...?",
-    body: "Katanya ada keajaiban Natal tersembunyi di sini. Nyalakan Kamera di pojok kiri bawah untuk membukanya.",
+    body: "Katanya ada keajaiban Natal tersembunyi di sini. Nyalakan tombol Kamera di kotak kamera untuk membukanya.",
     hint: "[M] Musik",
   },
   1: {
     tag: "❄ TAHAP 1 / 6 ❄",
     title: "Langitnya masih sunyi...",
     body: "Coba buka 1 telapak tangan di depan kamera, dan lihat apa yang turun dari langit.",
-    hint: "Pose: 1 Telapak Terbuka",
+    hint: "",
   },
   2: {
     tag: "✦ TAHAP 2 / 6 ✦",
     title: "Ada benih cahaya menunggu tumbuh...",
     body: "Buka 1 tangan, lalu putar telunjuk tangan lainnya seakan merapal sihir.",
-    hint: "Pose: 1 Telapak + Putar Telunjuk",
+    hint: "",
   },
   3: {
     tag: "★ TAHAP 3 / 6 ★",
     title: "Puncaknya masih terasa kosong...",
     body: "Silangkan jempol dan telunjuk membentuk hati kecil untuk menyalakan bintang.",
-    hint: "Pose: Finger-Heart (1 Tangan)",
+    hint: "",
   },
   4: {
     tag: "✺ TAHAP 4 / 6 ✺",
     title: "Saatnya menghidupkan warnanya...",
     body: "Acungkan 1 telunjuk lalu putar melingkar di depan kamera.",
-    hint: "Pose: Putar 1 Telunjuk",
+    hint: "",
   },
   5: {
     tag: "✦ TAHAP 5 / 6 ✦",
     title: "Malam Natal butuh kejutan manis...",
     body: "Buka kedua telapak tanganmu lebar-lebar menghadap kamera.",
-    hint: "Pose: 2 Telapak Terbuka",
+    hint: "",
   },
   6: {
     tag: "❄ TAHAP AKHIR 6 / 6 ❄",
     title: "Satu tamu istimewa belum datang...",
     body: "Bentuk pose hati besar dengan kedua tanganmu untuk memanggilnya.",
-    hint: "Pose: Hati 2 Tangan",
+    hint: "",
   },
   7: {
     tag: "✦ ❄ ★ NATAL 2026 ★ ❄ ✦",
@@ -3036,7 +3036,10 @@ function computeStoryOverlayMetrics() {
   const maxInnerChars = Math.max(24, Math.floor((maxCardW - padX * 2) / charW));
   const titleLines = wrapStoryLines(copy.title, maxInnerChars);
   const bodyLines = wrapStoryLines(copy.body, maxInnerChars);
-  const allLines = [copy.tag, ...titleLines, ...bodyLines, copy.hint];
+  const hasHint = Boolean(copy.hint);
+  const allLines = hasHint
+    ? [copy.tag, ...titleLines, ...bodyLines, copy.hint]
+    : [copy.tag, ...titleLines, ...bodyLines];
   const longest = allLines.reduce((m, s) => Math.max(m, s.length), 16);
 
   const cardW = Math.min(
@@ -3051,11 +3054,9 @@ function computeStoryOverlayMetrics() {
 
   const cardH =
     vPad * 2 +
-    railH * 2 +
+    (hasHint ? railH * 2 + lineH + 2 : Math.round(railH * 2.15) + 4) +
     titleLines.length * titleH +
-    bodyLines.length * lineH +
-    lineH + // hint
-    2;
+    bodyLines.length * lineH;
 
   let x;
   let y;
@@ -3103,7 +3104,7 @@ function computeStoryOverlayMetrics() {
     titleLines,
     bodyLines,
     hint: copy.hint,
-    lines: [copy.tag, ...titleLines, ...bodyLines, copy.hint],
+    lines: allLines,
     viewW,
     viewH,
   };
@@ -3210,12 +3211,16 @@ function drawStoryOverlay() {
     cy += m.lineH;
   }
 
-  // Hint pose / shortcut
-  cy += 1;
-  ctx.font = `${Math.round(m.fontPx * 0.85)}px 'JetBrains Mono', Consolas, monospace`;
-  ctx.fillStyle = isFinale ? "rgba(168, 236, 198, 0.90)" : "rgba(176, 196, 224, 0.78)";
-  ctx.fillText(m.hint, cx, cy);
-  cy += m.railH * 0.82;
+  // Hint shortcut (hanya jika ada, misal Step 0 & Step 7)
+  if (m.hint) {
+    cy += 1;
+    ctx.font = `${Math.round(m.fontPx * 0.85)}px 'JetBrains Mono', Consolas, monospace`;
+    ctx.fillStyle = isFinale ? "rgba(168, 236, 198, 0.90)" : "rgba(176, 196, 224, 0.78)";
+    ctx.fillText(m.hint, cx, cy);
+    cy += m.railH * 0.82;
+  } else {
+    cy += m.railH * 0.14;
+  }
 
   // Rail bawah ornamen ASCII
   ctx.font = railFont;
@@ -3416,9 +3421,16 @@ function animate(now) {
  * 9. EVENT LISTENERS & BOOT
  * ========================================================================== */
 startCamBtn.addEventListener("click", () => {
-  maybeAutoStartBgm();
-  if (cameraRunning) stopCamera();
-  else initCameraAndModel();
+  if (cameraRunning) {
+    stopCamera();
+  } else {
+    userPausedBgm = false;
+    bgmAutoStarted = true;
+    if (!chimePlaying && (!mp3Audio || mp3Audio.paused)) {
+      startBgm();
+    }
+    initCameraAndModel();
+  }
 });
 
 window.addEventListener("pointerdown", () => {
