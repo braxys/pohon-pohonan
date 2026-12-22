@@ -209,6 +209,12 @@ const partyBulbs = [];
 const buildParticles = [];
 const reindeerTrail = [];
 let reindeerEmitAcc = 0;
+const sprinkleSnow = [];
+const snowEmitters = [];
+let prevSprinkleHands = [];
+let snowSprinkleLastSeen = 0;
+const SPRINKLE_MAX_PARTICLES = 140;
+const SPRINKLE_GLYPHS = ["*", "❄", "✦", "+", "·"];
 const SPIRAL_TURNS = 5.2;
 
 // Audio state (BGM default Mariah Carey + SFX gestur 1-5 + optional MP3 upload)
@@ -335,6 +341,18 @@ const RIPPLE_LUT = [
   "rgb(248,251,255)",
   "rgb(255,255,255)",
 ];
+
+// LUT warna salju tabur finale (21 bucket alpha) agar tetap ringan di 60 FPS
+const SPRINKLE_LUT = (() => {
+  const white = [];
+  const ice = [];
+  for (let i = 0; i <= 20; i++) {
+    const a = i / 20;
+    white.push(`rgba(255,255,255,${a.toFixed(2)})`);
+    ice.push(`rgba(206,238,255,${(a * 0.92).toFixed(2)})`);
+  }
+  return { white, ice };
+})();
 
 // LUT warna rusa (21 bucket alpha) agar tidak membuat string tiap sel tiap frame
 const DEER_LUT = (() => {
@@ -858,6 +876,10 @@ function resetScene() {
   buildParticles.length = 0;
   reindeerTrail.length = 0;
   reindeerEmitAcc = 0;
+  sprinkleSnow.length = 0;
+  snowEmitters.length = 0;
+  prevSprinkleHands = [];
+  snowSprinkleLastSeen = 0;
   smoothedHands = [];
   story.step = cameraRunning ? 1 : 0;
   story.phase = "prompt";
@@ -951,6 +973,7 @@ function handleDetectedLandmarks(landmarks, now) {
     state.twoPalmsArmed = true;
   }
   applyGesture(rawGesture, now);
+  updateSnowSprinkleEmitters(hands, aspect, now);
 }
 
 function initHandWorker() {
@@ -1030,6 +1053,9 @@ function stopCamera() {
   cameraStream = null;
   webcam.srcObject = null;
   smoothedHands = [];
+  snowEmitters.length = 0;
+  prevSprinkleHands = [];
+  snowSprinkleLastSeen = 0;
   skeletonCtx.clearRect(0, 0, camW, camH);
   hadSkeleton = false;
   resetSpinTrackers();
@@ -1386,6 +1412,145 @@ function isTwoOpenPalms(h1, h2, aspect) {
   if (indexDist < indexMcpDist * 0.86 && thumbY - indexY > 0.08 * avg) return false;
 
   return true;
+}
+
+function isSnowSprinkleHand(lm, scale, aspect) {
+  if (!lm || lm.length < 21) return null;
+  const wrist = lm[0];
+  const pairs = [
+    [8, 5],
+    [12, 9],
+    [16, 13],
+    [20, 17],
+  ];
+  let downCount = 0;
+  let sumTipX = 0;
+  let sumTipY = 0;
+  let sumSpread = 0;
+  for (let i = 0; i < pairs.length; i++) {
+    const tip = lm[pairs[i][0]];
+    const mcp = lm[pairs[i][1]];
+    if (tip.y - mcp.y > 0.14 * scale && tip.y > wrist.y + 0.08 * scale) {
+      downCount++;
+      sumTipX += tip.x;
+      sumTipY += tip.y;
+      sumSpread += lmDist(tip, mcp, aspect);
+    }
+  }
+  if (downCount < 2) return null;
+  const avgTipX = sumTipX / downCount;
+  const avgTipY = sumTipY / downCount;
+  if (avgTipY - wrist.y <= 0.12 * scale) return null;
+
+  // Panel kamera dicerminkan scaleX(-1), sehingga kiri layar = 1 - x
+  const normX = clamp(1 - avgTipX, 0.02, 0.98);
+  const spread = clamp(sumSpread / (downCount * Math.max(0.04, scale)), 0.3, 1.8);
+  return { normX, spread };
+}
+
+function updateSnowSprinkleEmitters(hands, aspect, now = performance.now()) {
+  if (story.step !== 7 || story.phase !== "finale" || !hands || hands.length === 0) {
+    snowEmitters.length = 0;
+    prevSprinkleHands = [];
+    return;
+  }
+
+  const nextEmitters = [];
+  const nextPrev = [];
+  for (let i = 0; i < hands.length; i++) {
+    const lm = hands[i];
+    const scale = handScale(lm, aspect);
+    const hit = isSnowSprinkleHand(lm, scale, aspect);
+    if (!hit) continue;
+
+    let motion = 0;
+    for (let j = 0; j < prevSprinkleHands.length; j++) {
+      const prev = prevSprinkleHands[j];
+      const dx = Math.abs(hit.normX - prev.normX);
+      if (dx < 0.25) {
+        motion = Math.max(motion, clamp(dx * 16, 0, 1.5));
+      }
+    }
+    nextEmitters.push({
+      normX: hit.normX,
+      spread: hit.spread,
+      motion,
+      acc: 0,
+    });
+    nextPrev.push({ normX: hit.normX });
+  }
+
+  if (nextEmitters.length > 0) {
+    snowSprinkleLastSeen = now;
+  }
+  snowEmitters.length = 0;
+  for (let i = 0; i < nextEmitters.length; i++) {
+    snowEmitters.push(nextEmitters[i]);
+  }
+  prevSprinkleHands = nextPrev;
+}
+
+function drawSprinkleSnow(dt) {
+  if (story.step !== 7 || story.phase !== "finale") {
+    if (sprinkleSnow.length > 0) sprinkleSnow.length = 0;
+    if (snowEmitters.length > 0) snowEmitters.length = 0;
+    return;
+  }
+
+  const now = performance.now();
+  if (snowEmitters.length > 0 && snowSprinkleLastSeen > 0 && now - snowSprinkleLastSeen > 220) {
+    snowEmitters.length = 0;
+    prevSprinkleHands = [];
+  }
+
+  // Emitter memunculkan butiran salju dari tepi paling atas layar tepat di posisi x tangan
+  for (let i = 0; i < snowEmitters.length; i++) {
+    const em = snowEmitters[i];
+    const rate = 24 + em.motion * 18; // butiran/detik per tangan
+    em.acc += dt * rate;
+    while (em.acc >= 1 && sprinkleSnow.length < SPRINKLE_MAX_PARTICLES) {
+      em.acc -= 1;
+      const jitterSpan = viewW * (0.045 + em.spread * 0.018);
+      const sx = clamp(em.normX * viewW + (Math.random() - 0.5) * 2 * jitterSpan, 4, Math.max(4, viewW - 4));
+      sprinkleSnow.push({
+        x: sx,
+        y: -cellH * (0.2 + Math.random() * 0.6),
+        vx: (Math.random() - 0.5) * (24 + em.motion * 22),
+        vy: clamp(viewH * (0.26 + Math.random() * 0.22), 110, 320),
+        swayPhase: Math.random() * Math.PI * 2,
+        swayAmp: 12 + Math.random() * 20,
+        glyph: SPRINKLE_GLYPHS[(Math.random() * SPRINKLE_GLYPHS.length) | 0],
+        ice: Math.random() < 0.42,
+        scale: 0.85 + Math.random() * 0.45,
+        alpha: 0.72 + Math.random() * 0.28,
+      });
+    }
+  }
+
+  if (sprinkleSnow.length === 0) return;
+
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  const baseFontPx = Math.max(10, Math.round(cellH * 1.05));
+  ctx.font = `${baseFontPx}px 'JetBrains Mono', Consolas, monospace`;
+
+  for (let i = sprinkleSnow.length - 1; i >= 0; i--) {
+    const p = sprinkleSnow[i];
+    p.y += p.vy * dt;
+    p.x += (p.vx + Math.sin(state.time * 3.1 + p.swayPhase) * p.swayAmp) * dt;
+    if (p.y > viewH + cellH || p.x < -16 || p.x > viewW + 16) {
+      sprinkleSnow.splice(i, 1);
+      continue;
+    }
+
+    const fadeBottom = p.y > viewH * 0.86 ? clamp((viewH - p.y) / (viewH * 0.14), 0, 1) : 1;
+    const aIdx = clamp(Math.round(p.alpha * fadeBottom * 20), 0, 20);
+    if (aIdx <= 0) continue;
+    ctx.fillStyle = p.ice ? SPRINKLE_LUT.ice[aIdx] : SPRINKLE_LUT.white[aIdx];
+    ctx.fillText(p.glyph, p.x, p.y);
+  }
+  ctx.restore();
 }
 
 function classifyGesture(landmarksList, aspect, now = performance.now()) {
@@ -2936,7 +3101,7 @@ const STORY_COPY = {
     tag: "✦ ❄ ★ NATAL 2026 ★ ❄ ✦",
     title: "Selamat Natal, Ribak!",
     body: "Semoga malam ini penuh damai, tawa hangat, dan keajaiban kecil yang tak terlupakan.",
-    hint: "[M] Musik · [R] Ulang",
+    hint: "Taburkan salju: arahkan jari ke bawah · [M] Musik · [R] Ulang",
   },
 };
 
@@ -3037,8 +3202,10 @@ function computeStoryOverlayMetrics() {
   const titleLines = wrapStoryLines(copy.title, maxInnerChars);
   const bodyLines = wrapStoryLines(copy.body, maxInnerChars);
   const hasHint = Boolean(copy.hint);
+  const hintMaxChars = Math.max(24, Math.floor((maxCardW - padX * 2) / (charW * 0.86)));
+  const hintLines = hasHint ? wrapStoryLines(copy.hint, hintMaxChars) : [];
   const allLines = hasHint
-    ? [copy.tag, ...titleLines, ...bodyLines, copy.hint]
+    ? [copy.tag, ...titleLines, ...bodyLines, ...hintLines]
     : [copy.tag, ...titleLines, ...bodyLines];
   const longest = allLines.reduce((m, s) => Math.max(m, s.length), 16);
 
@@ -3048,13 +3215,14 @@ function computeStoryOverlayMetrics() {
   );
   const titleFontPx = Math.round(fontPx * (isFinale ? 1.20 : 1.08));
   const lineH = Math.round(fontPx * (isPortraitCompact ? 1.20 : 1.32));
+  const hintLineH = Math.round(fontPx * (isPortraitCompact ? 1.08 : 1.18));
   const titleH = Math.round(titleFontPx * (isPortraitCompact ? 1.16 : 1.28));
   const railH = Math.round(fontPx * (isPortraitCompact ? 1.06 : 1.24));
   const vPad = isPortraitCompact ? 5 : padY;
 
   const cardH =
     vPad * 2 +
-    (hasHint ? railH * 2 + lineH + 2 : Math.round(railH * 2.15) + 4) +
+    (hasHint ? railH * 2 + hintLines.length * hintLineH + 4 : Math.round(railH * 2.15) + 4) +
     titleLines.length * titleH +
     bodyLines.length * lineH;
 
@@ -3099,11 +3267,13 @@ function computeStoryOverlayMetrics() {
     padY: vPad,
     railH,
     lineH,
+    hintLineH,
     titleH,
     tag: copy.tag,
     titleLines,
     bodyLines,
     hint: copy.hint,
+    hintLines,
     lines: allLines,
     viewW,
     viewH,
@@ -3211,13 +3381,16 @@ function drawStoryOverlay() {
     cy += m.lineH;
   }
 
-  // Hint shortcut (hanya jika ada, misal Step 0 & Step 7)
-  if (m.hint) {
-    cy += 1;
+  // Hint terpisah dari ucapan (hanya jika ada, misal Step 0 & Step 7)
+  if (m.hintLines && m.hintLines.length > 0) {
+    cy += 3;
     ctx.font = `${Math.round(m.fontPx * 0.85)}px 'JetBrains Mono', Consolas, monospace`;
     ctx.fillStyle = isFinale ? "rgba(168, 236, 198, 0.90)" : "rgba(176, 196, 224, 0.78)";
-    ctx.fillText(m.hint, cx, cy);
-    cy += m.railH * 0.82;
+    for (const hLine of m.hintLines) {
+      ctx.fillText(hLine, cx, cy);
+      cy += m.hintLineH;
+    }
+    cy += m.railH * 0.14;
   } else {
     cy += m.railH * 0.14;
   }
@@ -3412,6 +3585,7 @@ function animate(now) {
 
   drawTopStar(cxPx, trunkTopYPx, treeHeightPx);
   compositeBloom();
+  drawSprinkleSnow(dt);
   drawStoryOverlay();
 
   requestAnimationFrame(animate);
@@ -3491,7 +3665,24 @@ if (new URLSearchParams(location.search).has("debug")) {
     isMagicBuild,
     isHeartGesture,
     isTwoOpenPalms,
+    isSnowSprinkleHand,
     countExtendedFingers,
+    getSnowSprinkleDebug: () => ({
+      emitters: snowEmitters.map((e) => ({ normX: e.normX, spread: e.spread, motion: e.motion })),
+      particles: sprinkleSnow.map((p) => ({ x: p.x, y: p.y, glyph: p.glyph })),
+    }),
+    setSnowEmittersForTest: (list) => {
+      snowEmitters.length = 0;
+      for (const item of list) {
+        snowEmitters.push({
+          normX: item.normX,
+          spread: item.spread ?? 1,
+          motion: item.motion ?? 0.5,
+          acc: 1,
+        });
+      }
+      snowSprinkleLastSeen = performance.now();
+    },
     triggerGround,
     triggerBuild,
     setStar,
