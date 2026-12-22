@@ -116,18 +116,8 @@ const skeletonCtx = skeletonCanvas.getContext("2d");
 const asciiCanvas = document.getElementById("asciiCanvas");
 const ctx = asciiCanvas.getContext("2d");
 const startCamBtn = document.getElementById("startCamBtn");
-const demoBtn = document.getElementById("demoBtn");
-const audioBtn = document.getElementById("audioBtn");
-const mp3Input = document.getElementById("mp3Input");
-const hideHudBtn = document.getElementById("hideHudBtn");
 const cameraPlaceholder = document.getElementById("cameraPlaceholder");
-const statusDot = document.getElementById("statusDot");
-const statusText = document.getElementById("statusText");
-const gestureLabel = document.getElementById("gestureLabel");
 const holdFill = document.getElementById("holdFill");
-const fpsBadge = document.getElementById("fpsBadge");
-const controlBar = document.getElementById("controlBar");
-const guidePills = Array.from(document.querySelectorAll("[data-stage-hint]"));
 
 // Offscreen bloom layer (1/3 resolusi) untuk glow lembut tanpa shadowBlur per sel
 const bloomCanvas = document.createElement("canvas");
@@ -161,12 +151,18 @@ const state = {
   reindeerAlpha: 0,
   reindeerOrbit: 0.55,
   twoPalmsArmed: true,
-  demoMode: false,
-  demoTime: 0,
   time: 0,
   beat: 0,
   bass: 0,
   chimePulse: 0,
+};
+
+const story = {
+  step: 0, // 0: tunggu kamera, 1..6: pose bertahap, 7: ucapan Natal
+  phase: "prompt", // "prompt" | "cooldown" | "finale"
+  cooldown: 0,
+  waitTreeDone: false,
+  alpha: 0.05,
 };
 
 const gestureHold = {
@@ -184,6 +180,8 @@ let workerBusy = false;
 let workerFrames = 0;
 let workerDelegate = null;
 let cameraRunning = false;
+let cameraConnecting = false;
+let cameraStream = null;
 let lastVideoTime = -1;
 let lastDetectAt = 0;
 let smoothedHands = [];
@@ -253,10 +251,6 @@ let lastSfxKey = null;
 let lastSfxSrc = null;
 let userPausedBgm = false;
 let bgmAutoStarted = false;
-
-// FPS tracker
-let fpsFrames = 0;
-let fpsLastTime = performance.now();
 
 /* ==========================================================================
  * 3. UTILITAS & TABEL PRECOMPUTE
@@ -561,40 +555,30 @@ function resizeCanvases() {
   bloomBlurCanvas.height = bloomH;
 
   ensureZBuffer(gridCols * gridRows);
+  invalidateStoryLayoutCache();
 }
 
 /* ==========================================================================
- * 4. UI, STATUS & AUDIO (WEB AUDIO CHIME + LOCAL MP3 + ANALYSER)
+ * 4. UI & AUDIO (WEB AUDIO CHIME + BGM + ANALYSER)
  * ========================================================================== */
-function setStatus(text, mode = "idle") {
-  statusText.textContent = text;
-  statusDot.className = "status-dot";
-  if (mode === "active") statusDot.classList.add("active");
-  if (mode === "error") statusDot.classList.add("error");
-}
+function setStatus() {}
 
 function updateUI() {
-  const map = {
-    ground: state.groundActive,
-    build: state.building || state.treeProgress > 0.05,
-    star: state.star,
-    lights: state.partyLights,
-    gifts: state.gifts,
-    reindeer: state.reindeer,
-  };
-
-  controlBar.querySelectorAll("[data-action]").forEach((btn) => {
-    const action = btn.dataset.action;
-    if (action in map) btn.classList.toggle("is-on", map[action]);
-  });
-
-  demoBtn.classList.toggle("is-on", state.demoMode);
-  audioBtn.classList.toggle("is-on", chimePlaying || (mp3Audio && !mp3Audio.paused));
-
-  guidePills.forEach((pill) => {
-    const key = pill.dataset.stageHint;
-    pill.classList.toggle("active", Boolean(map[key]));
-  });
+  if (!startCamBtn) return;
+  if (cameraConnecting) {
+    startCamBtn.textContent = "Memuat...";
+    startCamBtn.classList.remove("is-on", "is-error");
+    startCamBtn.setAttribute("aria-pressed", "false");
+  } else if (cameraRunning) {
+    startCamBtn.textContent = "Kamera ON";
+    startCamBtn.classList.add("is-on");
+    startCamBtn.classList.remove("is-error");
+    startCamBtn.setAttribute("aria-pressed", "true");
+  } else if (!startCamBtn.classList.contains("is-error")) {
+    startCamBtn.textContent = "Kamera";
+    startCamBtn.classList.remove("is-on");
+    startCamBtn.setAttribute("aria-pressed", "false");
+  }
 }
 
 function ensureAudioCtx() {
@@ -871,12 +855,15 @@ function resetScene() {
   state.reindeerAlpha = 0;
   state.reindeerOrbit = 0.55;
   state.twoPalmsArmed = true;
-  state.demoMode = false;
-  state.demoTime = 0;
   buildParticles.length = 0;
   reindeerTrail.length = 0;
   reindeerEmitAcc = 0;
   smoothedHands = [];
+  story.step = cameraRunning ? 1 : 0;
+  story.phase = "prompt";
+  story.cooldown = 0;
+  story.waitTreeDone = false;
+  story.alpha = 0.05;
   resetSpinTrackers();
   stopAllSfx();
   resetGestureHold();
@@ -1026,9 +1013,40 @@ function initHandWorker() {
   });
 }
 
+function stopCamera() {
+  cameraRunning = false;
+  cameraConnecting = false;
+  workerBusy = false;
+  lastVideoTime = -1;
+
+  const activeStream = webcam.srcObject || cameraStream;
+  if (activeStream && typeof activeStream.getTracks === "function") {
+    for (const track of activeStream.getTracks()) {
+      try {
+        track.stop();
+      } catch (_) {}
+    }
+  }
+  cameraStream = null;
+  webcam.srcObject = null;
+  smoothedHands = [];
+  skeletonCtx.clearRect(0, 0, camW, camH);
+  hadSkeleton = false;
+  resetSpinTrackers();
+  resetGestureHold();
+
+  cameraPlaceholder.classList.remove("hidden");
+  startCamBtn.disabled = false;
+  startCamBtn.classList.remove("is-error");
+  updateUI();
+}
+
 async function initCameraAndModel() {
+  if (cameraRunning || cameraConnecting) return;
+  cameraConnecting = true;
   startCamBtn.disabled = true;
-  setStatus("Memuat MediaPipe...", "idle");
+  startCamBtn.classList.remove("is-error");
+  updateUI();
 
   try {
     const streamPromise = navigator.mediaDevices.getUserMedia({
@@ -1054,21 +1072,31 @@ async function initCameraAndModel() {
 
     const [stream] = await Promise.all([streamPromise, trackerPromise]);
 
+    cameraStream = stream;
     webcam.srcObject = stream;
     await webcam.play();
 
     cameraRunning = true;
-    state.demoMode = false;
+    cameraConnecting = false;
     cameraPlaceholder.classList.add("hidden");
-    startCamBtn.textContent = "Kamera ON";
-    startCamBtn.classList.add("is-on");
-    setStatus("Tracking Aktif", "active");
+    startCamBtn.disabled = false;
+    if (story.step === 0) {
+      story.step = 1;
+      story.phase = "prompt";
+      story.cooldown = 0;
+      story.waitTreeDone = false;
+      story.alpha = 0;
+    }
     updateUI();
   } catch (err) {
     console.error("MediaPipe/Camera error:", err);
-    setStatus("Kamera gagal (gunakan Demo / 1–6)", "error");
+    cameraRunning = false;
+    cameraConnecting = false;
     startCamBtn.disabled = false;
     startCamBtn.textContent = "Coba Lagi";
+    startCamBtn.classList.remove("is-on");
+    startCamBtn.classList.add("is-error");
+    startCamBtn.setAttribute("aria-pressed", "false");
   }
 }
 
@@ -1428,13 +1456,13 @@ function smoothHands(list) {
   return out;
 }
 
-const GESTURE_LABELS = {
-  open_palm: "Salju Jatuh",
-  magic_build: "Tumbuh Pohon",
-  finger_heart: "Bintang Puncak",
-  spin_index: "Lampu Pelangi",
-  two_open_palms: "Muncul Kado",
-  heart: "Rusa Kutub",
+const STORY_SEQUENCE = {
+  1: { gesture: "open_palm", delay: 2.4, run: () => triggerGround() },
+  2: { gesture: "magic_build", delay: 1.8, waitTree: true, run: () => triggerBuild() },
+  3: { gesture: "finger_heart", delay: 2.2, run: () => setStar(true) },
+  4: { gesture: "spin_index", delay: 2.4, run: () => setPartyLights(true) },
+  5: { gesture: "two_open_palms", delay: 2.4, run: () => setGifts(true) },
+  6: { gesture: "heart", delay: 3.0, run: () => setReindeer(true) },
 };
 
 function resetGestureHold() {
@@ -1442,11 +1470,21 @@ function resetGestureHold() {
   gestureHold.startedAt = 0;
   gestureHold.lastSeen = 0;
   gestureHold.activated = false;
-  gestureLabel.textContent = "Gestur: —";
-  holdFill.style.transform = "scaleX(0)";
+  if (holdFill) holdFill.style.transform = "scaleX(0)";
 }
 
 function applyGesture(gesture, now) {
+  // Penguncian berurutan: hanya terima gestur yang sesuai dengan tahap cerita aktif
+  if (story.phase !== "prompt" || story.step < 1 || story.step > 6) {
+    if (gestureHold.current) resetGestureHold();
+    return;
+  }
+
+  const stageCfg = STORY_SEQUENCE[story.step];
+  if (!stageCfg || gesture !== stageCfg.gesture) {
+    gesture = null;
+  }
+
   // Latch: dua telapak terbuka baru aktif setelah pose build dilepas
   if (gesture === "two_open_palms" && !state.twoPalmsArmed) gesture = null;
 
@@ -1463,32 +1501,27 @@ function applyGesture(gesture, now) {
     gestureHold.current = gesture;
     gestureHold.startedAt = now;
     gestureHold.activated = false;
-    gestureLabel.textContent = `Tahan: ${GESTURE_LABELS[gesture]}`;
-    holdFill.style.transform = "scaleX(0.1)";
+    if (holdFill) holdFill.style.transform = "scaleX(0.1)";
     return;
   }
 
   if (gestureHold.activated) {
-    holdFill.style.transform = "scaleX(1)";
+    if (holdFill) holdFill.style.transform = "scaleX(1)";
     return;
   }
 
   const holdTarget =
     gesture === "magic_build" || gesture === "spin_index" ? SPIN_HOLD_MS : HOLD_MS;
   const ratio = clamp((now - gestureHold.startedAt) / holdTarget, 0, 1);
-  holdFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
+  if (holdFill) holdFill.style.transform = `scaleX(${ratio.toFixed(3)})`;
 
   if (ratio < 1) return;
 
   gestureHold.activated = true;
-  gestureLabel.textContent = `Aktif: ${GESTURE_LABELS[gesture]}`;
-
-  if (gesture === "open_palm") triggerGround();
-  else if (gesture === "magic_build") triggerBuild();
-  else if (gesture === "finger_heart") setStar(true);
-  else if (gesture === "spin_index") setPartyLights(true);
-  else if (gesture === "two_open_palms") setGifts(true);
-  else if (gesture === "heart") setReindeer(true);
+  stageCfg.run();
+  story.phase = "cooldown";
+  story.cooldown = stageCfg.delay;
+  story.waitTreeDone = Boolean(stageCfg.waitTree);
 }
 
 function drawHandSkeleton(landmarksList) {
@@ -2854,43 +2887,342 @@ function drawTopStar(cx, trunkTopY, treeHeight) {
 }
 
 /* ==========================================================================
- * 7. AUTO DEMO SEQUENCE (Meniru Alur Video 20 Detik)
+ * 7. MESIN ALUR CERITA & KARTU ASCII MENGAMBANG BERNUANSA NATAL
  * ========================================================================== */
-function updateDemo(dt) {
-  if (!state.demoMode) return;
-  state.demoTime += dt;
-  let changed = false;
+const STORY_COPY = {
+  0: {
+    tag: "✦ MALAM SUNYI ✦",
+    title: "Wah, ada apa di balik gelap ini...?",
+    body: "Katanya ada keajaiban Natal tersembunyi di sini. Nyalakan Kamera di pojok kiri bawah untuk membukanya.",
+    hint: "[M] Musik",
+  },
+  1: {
+    tag: "❄ TAHAP 1 / 6 ❄",
+    title: "Langitnya masih sunyi...",
+    body: "Coba buka 1 telapak tangan di depan kamera, dan lihat apa yang turun dari langit.",
+    hint: "Pose: 1 Telapak Terbuka",
+  },
+  2: {
+    tag: "✦ TAHAP 2 / 6 ✦",
+    title: "Ada benih cahaya menunggu tumbuh...",
+    body: "Buka 1 tangan, lalu putar telunjuk tangan lainnya seakan merapal sihir.",
+    hint: "Pose: 1 Telapak + Putar Telunjuk",
+  },
+  3: {
+    tag: "★ TAHAP 3 / 6 ★",
+    title: "Puncaknya masih terasa kosong...",
+    body: "Silangkan jempol dan telunjuk membentuk hati kecil untuk menyalakan bintang.",
+    hint: "Pose: Finger-Heart (1 Tangan)",
+  },
+  4: {
+    tag: "✺ TAHAP 4 / 6 ✺",
+    title: "Saatnya menghidupkan warnanya...",
+    body: "Acungkan 1 telunjuk lalu putar melingkar di depan kamera.",
+    hint: "Pose: Putar 1 Telunjuk",
+  },
+  5: {
+    tag: "✦ TAHAP 5 / 6 ✦",
+    title: "Malam Natal butuh kejutan manis...",
+    body: "Buka kedua telapak tanganmu lebar-lebar menghadap kamera.",
+    hint: "Pose: 2 Telapak Terbuka",
+  },
+  6: {
+    tag: "❄ TAHAP AKHIR 6 / 6 ❄",
+    title: "Satu tamu istimewa belum datang...",
+    body: "Bentuk pose hati besar dengan kedua tanganmu untuk memanggilnya.",
+    hint: "Pose: Hati 2 Tangan",
+  },
+  7: {
+    tag: "✦ ❄ ★ NATAL 2026 ★ ❄ ✦",
+    title: "Selamat Natal, Ribak!",
+    body: "Semoga malam ini penuh damai, tawa hangat, dan keajaiban kecil yang tak terlupakan.",
+    hint: "[M] Musik · [R] Ulang",
+  },
+};
 
-  if (state.demoTime > 0.2 && !state.groundActive) {
-    triggerGround();
-    changed = true;
+function advanceStory(dt) {
+  if (story.phase === "cooldown") {
+    story.alpha = Math.max(0, story.alpha - dt * 3.8);
+    if (story.waitTreeDone) {
+      if (state.treeProgress >= 1) {
+        story.waitTreeDone = false;
+      } else {
+        return;
+      }
+    }
+    story.cooldown -= dt;
+    if (story.cooldown <= 0) {
+      resetGestureHold();
+      if (story.step < 6) {
+        story.step += 1;
+        story.phase = "prompt";
+      } else {
+        story.step = 7;
+        story.phase = "finale";
+      }
+      story.cooldown = 0;
+    }
+    return;
   }
-  if (state.demoTime > 2.2 && !state.building && state.treeProgress < 0.05) {
-    triggerBuild();
-    changed = true;
+
+  story.alpha = Math.min(1, story.alpha + dt * 2.4);
+}
+
+function wrapStoryLines(text, maxChars) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines = [];
+  let line = "";
+  for (const w of words) {
+    if (!line) {
+      line = w;
+    } else if (line.length + 1 + w.length <= maxChars) {
+      line += " " + w;
+    } else {
+      lines.push(line);
+      line = w;
+    }
   }
-  if (state.demoTime > 3.9 && !state.star) {
-    setStar(true);
-    changed = true;
+  if (line) lines.push(line);
+  return lines;
+}
+
+let cachedStoryMetricsKey = "";
+let cachedStoryMetrics = null;
+let cachedRailKey = "";
+let cachedTopRail = "";
+let cachedBottomRail = "";
+
+function invalidateStoryLayoutCache() {
+  cachedStoryMetricsKey = "";
+  cachedRailKey = "";
+}
+
+function computeStoryOverlayMetrics() {
+  const key = `${story.step}:${viewW}:${viewH}`;
+  if (cachedStoryMetrics && cachedStoryMetricsKey === key) {
+    return cachedStoryMetrics;
   }
-  if (state.demoTime > 6.4 && !state.partyLights) {
-    setPartyLights(true);
-    changed = true;
+  const copy = STORY_COPY[story.step] || STORY_COPY[0];
+  const isFinale = story.step === 7;
+  const isPortraitCompact = viewW < 480;
+  const isWideSky = viewW >= 860 || (viewW > viewH * 1.22 && viewW >= 500);
+  const fontPx = clamp(viewW / (isPortraitCompact ? 38 : 48), 9.2, 12.5);
+  const charW = fontPx * 0.61;
+  const padX = isPortraitCompact ? 10 : 16;
+  const padY = isPortraitCompact ? 7 : 10;
+
+  // Cek posisi kotak PiP kamera di desktop agar kartu tidak pernah bertabrakan
+  let safeLeft = 10;
+  const camPanel = document.querySelector(".camera-panel");
+  const stageEl = asciiCanvas.parentElement;
+  if (camPanel && stageEl && viewW >= 721 && viewH >= 500) {
+    const camR = camPanel.getBoundingClientRect();
+    const stR = stageEl.getBoundingClientRect();
+    if (camR.height > 0 && camR.bottom > stR.top + 4 && camR.top < stR.bottom - 4) {
+      safeLeft = Math.max(10, camR.right - stR.left + 14);
+    }
   }
-  if (state.demoTime > 9.2 && !state.gifts) {
-    setGifts(true);
-    changed = true;
+
+  let maxCardW;
+  if (story.step === 0) {
+    maxCardW = Math.min(430, Math.max(210, viewW - 20));
+  } else if (isWideSky) {
+    // Letakkan di langit kanan atas, aman dari pohon tengah & PiP kiri atas
+    maxCardW = clamp(Math.floor(viewW * 0.31), 220, isFinale ? 380 : 340);
+  } else {
+    maxCardW = Math.min(isFinale ? 350 : 340, Math.max(210, viewW - 16));
   }
-  if (state.demoTime > 12.0 && !state.reindeer) {
-    setReindeer(true);
-    changed = true;
+
+  const maxInnerChars = Math.max(24, Math.floor((maxCardW - padX * 2) / charW));
+  const titleLines = wrapStoryLines(copy.title, maxInnerChars);
+  const bodyLines = wrapStoryLines(copy.body, maxInnerChars);
+  const allLines = [copy.tag, ...titleLines, ...bodyLines, copy.hint];
+  const longest = allLines.reduce((m, s) => Math.max(m, s.length), 16);
+
+  const cardW = Math.min(
+    maxCardW,
+    Math.max(Math.min(maxCardW, 220), Math.ceil(longest * charW + padX * 2))
+  );
+  const titleFontPx = Math.round(fontPx * (isFinale ? 1.20 : 1.08));
+  const lineH = Math.round(fontPx * (isPortraitCompact ? 1.20 : 1.32));
+  const titleH = Math.round(titleFontPx * (isPortraitCompact ? 1.16 : 1.28));
+  const railH = Math.round(fontPx * (isPortraitCompact ? 1.06 : 1.24));
+  const vPad = isPortraitCompact ? 5 : padY;
+
+  const cardH =
+    vPad * 2 +
+    railH * 2 +
+    titleLines.length * titleH +
+    bodyLines.length * lineH +
+    lineH + // hint
+    2;
+
+  let x;
+  let y;
+  if (story.step === 0) {
+    x = Math.round((viewW - cardW) * 0.5);
+    y = Math.round((viewH - cardH) * 0.45);
+  } else if (isWideSky) {
+    const margin = viewW >= 900 ? 22 : 10;
+    x = Math.round(viewW - cardW - margin);
+    y = Math.round(viewH >= 600 ? 20 : 8);
+  } else {
+    x = Math.round((viewW - cardW) * 0.5);
+    y = 4;
   }
-  if (state.demoTime > 18.0) {
-    state.demoMode = false;
-    setStatus("Demo selesai (R untuk ulang)", "idle");
-    changed = true;
+
+  if (safeLeft > 10 && x < safeLeft && y < 220) {
+    const availW = viewW - safeLeft - 12;
+    if (availW >= cardW) {
+      x = Math.round(safeLeft + (availW - cardW) * 0.5);
+    } else {
+      x = Math.round(Math.max(10, viewW - cardW - 10));
+    }
   }
-  if (changed) updateUI();
+
+  x = clamp(x, 8, Math.max(8, viewW - cardW - 8));
+  y = clamp(y, 4, Math.max(4, viewH - cardH - 6));
+
+  cachedStoryMetricsKey = key;
+  cachedStoryMetrics = {
+    step: story.step,
+    phase: story.phase,
+    x,
+    y,
+    w: cardW,
+    h: cardH,
+    fontPx,
+    titleFontPx,
+    charW,
+    padX,
+    padY: vPad,
+    railH,
+    lineH,
+    titleH,
+    tag: copy.tag,
+    titleLines,
+    bodyLines,
+    hint: copy.hint,
+    lines: [copy.tag, ...titleLines, ...bodyLines, copy.hint],
+    viewW,
+    viewH,
+  };
+  return cachedStoryMetrics;
+}
+
+function drawRoundedRectPath(c, x, y, w, h, r) {
+  const rad = Math.min(r, w * 0.5, h * 0.5);
+  c.beginPath();
+  c.moveTo(x + rad, y);
+  c.lineTo(x + w - rad, y);
+  c.quadraticCurveTo(x + w, y, x + w, y + rad);
+  c.lineTo(x + w, y + h - rad);
+  c.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  c.lineTo(x + rad, y + h);
+  c.quadraticCurveTo(x, y + h, x, y + h - rad);
+  c.lineTo(x, y + rad);
+  c.quadraticCurveTo(x, y, x + rad, y);
+  c.closePath();
+}
+
+function drawStoryOverlay() {
+  if (story.alpha <= 0.01) return;
+  const m = computeStoryOverlayMetrics();
+  const isFinale = story.step === 7;
+  const floatY = Math.sin(state.time * 1.65) * 2.5;
+  const y = m.y + floatY;
+  const twinkle = Math.sin(state.time * 3.4) > 0;
+  const c1 = twinkle ? "✦" : "*";
+  const c2 = twinkle ? "❄" : "✦";
+
+  const railFont = `bold ${Math.round(m.fontPx * 0.84)}px 'JetBrains Mono', Consolas, monospace`;
+  ctx.save();
+  ctx.globalAlpha = clamp(story.alpha, 0, 1);
+
+  const railKey = `${m.step}:${m.w}:${twinkle ? 1 : 0}`;
+  if (cachedRailKey !== railKey) {
+    ctx.font = railFont;
+    const maxRailPx = Math.max(80, m.w - m.padX * 2);
+    const dashW = Math.max(3, ctx.measureText("─").width);
+    const buildFittedRail = (leftCh, coreText, rightCh) => {
+      const core = ` ${coreText} `;
+      const endsW = ctx.measureText(leftCh + core + rightCh).width;
+      const perSide = Math.max(1, Math.floor(Math.max(0, maxRailPx - endsW) / (2 * dashW)));
+      const d = "─".repeat(perSide);
+      return `${leftCh}${d}${core}${d}${rightCh}`;
+    };
+    cachedTopRail = buildFittedRail("╭", m.tag, "╮");
+    cachedBottomRail = buildFittedRail("╰", `${c2} ${c1} ${c2}`, "╯");
+    cachedRailKey = railKey;
+  }
+
+  const topRail = cachedTopRail;
+  const bottomRail = cachedBottomRail;
+
+  // Latar transparan tipis (opacity rendah agar bintang/salju/pohon tetap terlihat)
+  drawRoundedRectPath(ctx, m.x, y, m.w, m.h, 11);
+  ctx.fillStyle = isFinale ? "rgba(10, 14, 26, 0.44)" : "rgba(8, 12, 22, 0.34)";
+  ctx.fill();
+
+  ctx.lineWidth = isFinale ? 1.25 : 1;
+  ctx.strokeStyle = isFinale
+    ? "rgba(255, 217, 125, 0.48)"
+    : "rgba(255, 217, 125, 0.24)";
+  ctx.stroke();
+
+  const cx = m.x + m.w * 0.5;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+
+  let cy = y + m.padY + m.railH * 0.48;
+
+  // Rail atas ornamen ASCII + tag tahap
+  ctx.font = railFont;
+  ctx.fillStyle = isFinale ? "rgba(125, 249, 255, 0.92)" : "rgba(255, 217, 125, 0.78)";
+  ctx.fillText(topRail, cx, cy);
+  cy += m.railH + 1;
+
+  // Judul utama (tanpa shadowBlur per frame agar tetap ringan di 60 FPS)
+  ctx.font = `bold ${m.titleFontPx}px 'JetBrains Mono', Consolas, monospace`;
+  if (isFinale) {
+    ctx.save();
+    ctx.globalAlpha = clamp(story.alpha * 0.28, 0, 1);
+    ctx.fillStyle = "#ffd97d";
+    let glowY = cy;
+    for (const line of m.titleLines) {
+      ctx.fillText(line, cx, glowY - 0.8);
+      ctx.fillText(line, cx, glowY + 0.8);
+      glowY += m.titleH;
+    }
+    ctx.restore();
+  }
+  ctx.fillStyle = isFinale ? "#ffe596" : "#ffd97d";
+  for (const line of m.titleLines) {
+    ctx.fillText(line, cx, cy);
+    cy += m.titleH;
+  }
+
+  // Pesan / instruksi
+  ctx.font = `${Math.round(m.fontPx)}px 'JetBrains Mono', Consolas, monospace`;
+  ctx.fillStyle = "rgba(240, 246, 255, 0.90)";
+  for (const line of m.bodyLines) {
+    ctx.fillText(line, cx, cy);
+    cy += m.lineH;
+  }
+
+  // Hint pose / shortcut
+  cy += 1;
+  ctx.font = `${Math.round(m.fontPx * 0.85)}px 'JetBrains Mono', Consolas, monospace`;
+  ctx.fillStyle = isFinale ? "rgba(168, 236, 198, 0.90)" : "rgba(176, 196, 224, 0.78)";
+  ctx.fillText(m.hint, cx, cy);
+  cy += m.railH * 0.82;
+
+  // Rail bawah ornamen ASCII
+  ctx.font = railFont;
+  ctx.fillStyle = isFinale ? "rgba(255, 217, 125, 0.85)" : "rgba(255, 217, 125, 0.50)";
+  ctx.fillText(bottomRail, cx, cy);
+
+  ctx.restore();
 }
 
 /* ==========================================================================
@@ -2903,16 +3235,7 @@ function animate(now) {
   prevTs = now;
   state.time += dt;
 
-  // FPS counter
-  fpsFrames++;
-  if (now - fpsLastTime >= 500) {
-    const fps = Math.round((fpsFrames * 1000) / (now - fpsLastTime));
-    fpsBadge.textContent = `${fps} FPS`;
-    fpsFrames = 0;
-    fpsLastTime = now;
-  }
-
-  updateDemo(dt);
+  advanceStory(dt);
 
   // Smooth state transitions
   if (state.seedActive && state.seedProgress < 1) {
@@ -3084,6 +3407,7 @@ function animate(now) {
 
   drawTopStar(cxPx, trunkTopYPx, treeHeightPx);
   compositeBloom();
+  drawStoryOverlay();
 
   requestAnimationFrame(animate);
 }
@@ -3093,92 +3417,28 @@ function animate(now) {
  * ========================================================================== */
 startCamBtn.addEventListener("click", () => {
   maybeAutoStartBgm();
-  initCameraAndModel();
+  if (cameraRunning) stopCamera();
+  else initCameraAndModel();
 });
 
-demoBtn.addEventListener("click", () => {
-  if (state.demoMode) {
-    state.demoMode = false;
-    setStatus("Demo dijeda", "idle");
-  } else {
-    resetScene();
-    state.demoMode = true;
-    setStatus("Auto Demo Berjalan...", "active");
-    maybeAutoStartBgm();
-  }
-  updateUI();
-});
-
-audioBtn.addEventListener("click", () => {
-  bgmAutoStarted = true;
-  if (chimePlaying || (mp3Audio && !mp3Audio.paused)) {
-    userPausedBgm = true;
-    stopAllAudio();
-  } else {
-    userPausedBgm = false;
-    startBgm();
-  }
-});
-
-mp3Input.addEventListener("change", (e) => {
-  const file = e.target.files?.[0];
-  if (!file) return;
-  stopAllAudio();
-  if (mp3Audio && mp3Audio !== defaultBgmAudio) {
-    URL.revokeObjectURL(mp3Audio.src);
-  }
-  const customAudio = new Audio(URL.createObjectURL(file));
-  customAudio.loop = true;
-  customAudio.volume = 0.38;
-  userPausedBgm = false;
-  bgmAutoStarted = true;
-  startBgm(customAudio);
-  setStatus(`MP3: ${file.name.slice(0, 18)}`, "active");
-});
-
-window.addEventListener("pointerdown", (e) => {
-  if (e.target.closest("#audioBtn, .file-btn, [data-action='reset']")) return;
+window.addEventListener("pointerdown", () => {
   maybeAutoStartBgm();
-});
-
-function toggleHud() {
-  document.body.classList.toggle("hud-hidden");
-  // Bar kontrol statis -> ruang kanvas berubah, hitung ulang grid
-  resizeCanvases();
-}
-
-hideHudBtn.addEventListener("click", toggleHud);
-
-controlBar.addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-action]");
-  if (!btn) return;
-  const action = btn.dataset.action;
-
-  if (action === "ground") triggerGround();
-  if (action === "build") triggerBuild();
-  if (action === "star") setStar(!state.star);
-  if (action === "lights") setPartyLights(!state.partyLights);
-  if (action === "gifts") setGifts(!state.gifts);
-  if (action === "reindeer") setReindeer(!state.reindeer);
-  if (action === "reset") resetScene();
-  else maybeAutoStartBgm();
-  updateUI();
 });
 
 window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
-  if (key === "1") triggerGround();
-  if (key === "2") triggerBuild();
-  if (key === "3") setStar(!state.star);
-  if (key === "4") setPartyLights(!state.partyLights);
-  if (key === "5") setGifts(!state.gifts);
-  if (key === "6") setReindeer(!state.reindeer);
-  if (key === "d") demoBtn.click();
-  if (key === "m") audioBtn.click();
-  if (key === "r") resetScene();
-  if (key === "h") toggleHud();
-  if (key !== "m" && key !== "r") maybeAutoStartBgm();
-  updateUI();
+  if (key === "m") {
+    bgmAutoStarted = true;
+    if (chimePlaying || (mp3Audio && !mp3Audio.paused)) {
+      userPausedBgm = true;
+      stopAllAudio();
+    } else {
+      userPausedBgm = false;
+      startBgm();
+    }
+  } else if (key === "r") {
+    resetScene();
+  }
 });
 
 window.addEventListener("resize", resizeCanvases);
@@ -3190,15 +3450,25 @@ resizeCanvases();
 updateUI();
 requestAnimationFrame(animate);
 
-// Hook uji gestur (hanya aktif dengan ?debug di URL)
+// Hook uji gestur & cerita (hanya aktif dengan ?debug di URL)
 if (new URLSearchParams(location.search).has("debug")) {
   window.__pohonDebug = {
     state,
+    story,
     projectTreeSilhouette: (height, samples = 96) =>
       (rotY) => projectTreeSilhouette(height, rotY, samples),
     classifyGesture,
     applyGesture,
     handleDetectedLandmarks,
+    advanceStory,
+    setStoryStepForTest: (step, phase = "prompt") => {
+      story.step = step;
+      story.phase = phase;
+      story.cooldown = 0;
+      story.waitTreeDone = false;
+      story.alpha = 1;
+    },
+    getStoryOverlayMetrics: () => computeStoryOverlayMetrics(),
     handScale,
     isFingerExtended,
     isThumbExtended,
@@ -3218,6 +3488,7 @@ if (new URLSearchParams(location.search).has("debug")) {
     setReindeer,
     resetSpinTrackers,
     resetScene,
+    stopCamera,
     clearLastSfx: () => {
       lastSfxKey = null;
       lastSfxSrc = null;
@@ -3238,9 +3509,15 @@ if (new URLSearchParams(location.search).has("debug")) {
     }),
     startWorkerStream: async (stream) => {
       await initHandWorker();
+      cameraStream = stream;
       webcam.srcObject = stream;
       await webcam.play();
       cameraRunning = true;
+      if (story.step === 0) {
+        story.step = 1;
+        story.phase = "prompt";
+      }
+      updateUI();
       return { workerReady, workerDelegate };
     },
     getReindeerMetrics: () => {

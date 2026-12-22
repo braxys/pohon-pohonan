@@ -40,7 +40,7 @@ body {
   position: relative;
 }
 
-/* Desktop / tablet: panggung 9:16 tetap proporsional & tidak melebar */
+/* Desktop / tablet portrait: panggung 9:16 tetap proporsional & tidak melebar */
 @media (min-width: 721px) and (min-height: 561px) {
   body {
     display: flex;
@@ -96,8 +96,8 @@ body {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 20px;
+  gap: 6px;
+  padding: 20px 20px 44px;
   text-align: center;
   background:
     radial-gradient(circle at 50% 45%, rgba(36, 48, 72, 0.72) 0%, rgba(9, 12, 20, 0.98) 72%);
@@ -112,21 +112,21 @@ body {
 }
 
 .placeholder-icon {
-  font-size: 1.8rem;
+  font-size: 1.65rem;
   color: var(--accent-gold);
   text-shadow: 0 0 16px rgba(255, 217, 125, 0.7);
   animation: pulseStar 2.6s ease-in-out infinite;
 }
 
 .placeholder-title {
-  font-size: 0.92rem;
+  font-size: 0.9rem;
   font-weight: 600;
   letter-spacing: 0.01em;
 }
 
 .camera-placeholder .hint {
   color: var(--text-muted);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   line-height: 1.4;
 }
 
@@ -135,106 +135,101 @@ body {
   50% { transform: scale(1.14); opacity: 1; }
 }
 
-.hud-status,
-.gesture-badge {
+/* Tombol Kamera ON/OFF di pojok kiri bawah layer kamera */
+.cam-toggle-btn {
   position: absolute;
-  top: 10px;
-  z-index: 5;
+  left: 10px;
+  bottom: 10px;
+  z-index: 6;
+  appearance: none;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 5px 10px;
   border-radius: 999px;
-  background: rgba(10, 14, 24, 0.84);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid rgba(44, 242, 255, 0.48);
+  background: rgba(8, 12, 22, 0.62);
+  backdrop-filter: blur(8px);
+  color: var(--accent-cyan);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
+  font-weight: 600;
+  line-height: 1.2;
   letter-spacing: 0.02em;
-  color: var(--text-main);
-  transition: opacity 0.25s ease;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.1s ease;
 }
 
-.hud-status {
-  left: 10px;
+.cam-toggle-btn::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  box-shadow: 0 0 6px var(--accent-cyan);
+  flex-shrink: 0;
 }
 
-.gesture-badge {
-  right: 10px;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  color: var(--accent-gold);
+.cam-toggle-btn:hover {
+  background: rgba(18, 28, 46, 0.82);
 }
 
+.cam-toggle-btn:active {
+  transform: scale(0.95);
+}
+
+.cam-toggle-btn:disabled {
+  opacity: 0.68;
+  cursor: default;
+}
+
+.cam-toggle-btn.is-on {
+  border-color: rgba(57, 229, 140, 0.6);
+  background: rgba(10, 26, 22, 0.56);
+  color: var(--accent-green);
+}
+
+.cam-toggle-btn.is-on::before {
+  background: var(--accent-green);
+  box-shadow: 0 0 8px var(--accent-green);
+}
+
+.cam-toggle-btn.is-error {
+  border-color: rgba(255, 92, 119, 0.65);
+  color: #ff8aa0;
+}
+
+.cam-toggle-btn.is-error::before {
+  background: #ff5c77;
+  box-shadow: 0 0 8px #ff5c77;
+}
+
+/* Garis tipis progress tahan gestur di tepi bawah layer kamera */
 .hold-track {
-  width: 78px;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
   height: 2.5px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.14);
+  z-index: 5;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
   overflow: hidden;
 }
 
 .hold-fill {
   width: 100%;
   height: 100%;
-  border-radius: 99px;
-  background: linear-gradient(90deg, var(--accent-cyan), var(--accent-green));
+  background: linear-gradient(90deg, var(--accent-gold), var(--accent-green));
   transform: scaleX(0);
   transform-origin: left center;
   transition: transform 0.06s linear;
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background-color: var(--accent-gold);
-  box-shadow: 0 0 8px var(--accent-gold);
-  flex-shrink: 0;
-}
-
-.status-dot.active {
-  background-color: var(--accent-green);
-  box-shadow: 0 0 8px var(--accent-green);
-}
-
-.status-dot.error {
-  background-color: #ff5c77;
-  box-shadow: 0 0 8px #ff5c77;
-}
-
-.gesture-guide {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 8px;
-  z-index: 5;
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  transition: opacity 0.25s ease;
-}
-
-.gesture-guide span {
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: rgba(8, 12, 22, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  color: var(--text-muted);
-  font-size: 0.62rem;
-  font-family: var(--font-mono);
-  backdrop-filter: blur(6px);
-  transition: all 0.25s ease;
-}
-
-.gesture-guide span.active {
-  color: var(--accent-green);
-  border-color: rgba(57, 229, 140, 0.55);
-  background: rgba(57, 229, 140, 0.14);
-}
-
-/* Bottom 66%: ASCII Christmas Tree Canvas + static control bar */
+/* Bottom 66%: ASCII Christmas Tree Canvas penuh */
 .scene-panel {
   position: relative;
   flex: 1 1 66%;
@@ -258,98 +253,6 @@ body {
   display: block;
   width: 100%;
   height: 100%;
-}
-
-.fps-badge {
-  position: absolute;
-  top: 8px;
-  right: 10px;
-  z-index: 4;
-  font-family: var(--font-mono);
-  font-size: 0.6rem;
-  color: rgba(255, 255, 255, 0.28);
-  pointer-events: none;
-  transition: opacity 0.25s ease;
-}
-
-.control-bar {
-  flex: 0 0 auto;
-  z-index: 5;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 3px;
-  padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
-  background: rgba(9, 12, 20, 0.92);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  transition: opacity 0.25s ease;
-}
-
-.btn {
-  appearance: none;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.055);
-  color: var(--text-main);
-  padding: 4px 6px;
-  border-radius: 7px;
-  font-family: var(--font-mono);
-  font-size: 0.62rem;
-  line-height: 1.25;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, color 0.15s ease;
-}
-
-.btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-}
-
-.btn:active {
-  transform: scale(0.95);
-}
-
-.btn:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-
-.btn.is-on {
-  border-color: rgba(57, 229, 140, 0.65);
-  color: var(--accent-green);
-  background: rgba(57, 229, 140, 0.16);
-}
-
-.btn-primary {
-  border-color: rgba(44, 242, 255, 0.55);
-  background: rgba(44, 242, 255, 0.14);
-  color: var(--accent-cyan);
-  font-weight: 600;
-}
-
-.btn-accent {
-  border-color: rgba(255, 95, 210, 0.5);
-  background: rgba(255, 95, 210, 0.12);
-  color: var(--accent-pink);
-  font-weight: 600;
-}
-
-.btn-ghost {
-  color: var(--text-muted);
-}
-
-.file-btn {
-  display: inline-flex;
-  align-items: center;
-}
-
-@media (max-width: 380px) {
-  .btn {
-    padding: 4px 5px;
-    font-size: 0.58rem;
-  }
 }
 
 /* Desktop landscape: panggung penuh memenuhi layar, kamera jadi kotak kecil PiP di pojok kiri atas */
@@ -388,7 +291,7 @@ body {
   }
 
   .camera-placeholder {
-    padding: 26px 10px 30px;
+    padding: 14px 10px 36px;
     gap: 3px;
   }
 
@@ -406,51 +309,17 @@ body {
     line-height: 1.3;
   }
 
-  .camera-placeholder .hint strong {
-    white-space: nowrap;
-  }
-
-  .hud-status {
-    top: 7px;
-    left: 7px;
-    max-width: calc(100% - 14px);
+  .cam-toggle-btn {
+    left: 8px;
+    bottom: 8px;
+    padding: 3.5px 8px;
+    font-size: 0.56rem;
     gap: 5px;
-    padding: 3px 7px;
-    font-size: 0.54rem;
   }
 
-  #statusText {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .gesture-badge {
-    top: auto;
-    right: 7px;
-    bottom: 7px;
-    max-width: calc(100% - 14px);
-    gap: 2px;
-    padding: 3px 7px;
-    font-size: 0.54rem;
-  }
-
-  #gestureLabel {
-    min-width: 0;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .hold-track {
-    width: 52px;
-  }
-
-  /* Panduan 5 gestur tidak muat di kotak kecil; badge kanan bawah sudah menunjukkan gestur aktif */
-  .gesture-guide {
-    display: none;
+  .cam-toggle-btn::before {
+    width: 5px;
+    height: 5px;
   }
 }
 
@@ -478,42 +347,19 @@ body {
     border-right: 1px solid rgba(255, 255, 255, 0.08);
   }
 
+  .camera-placeholder {
+    padding: 14px 12px 40px;
+  }
+
   .scene-panel {
     flex: 1 1 66%;
     height: 100%;
   }
 
-  .control-bar {
-    padding: 3px 5px;
-    gap: 2px;
-  }
-
-  .btn {
-    padding: 3px 5px;
-    font-size: 0.58rem;
-  }
-
-  .gesture-guide span {
-    padding: 2px 5px;
-    font-size: 0.55rem;
-  }
-
-  .hud-status,
-  .gesture-badge {
-    font-size: 0.6rem;
+  .cam-toggle-btn {
+    left: 8px;
+    bottom: 8px;
     padding: 4px 8px;
+    font-size: 0.6rem;
   }
-}
-
-/* Clean recording mode (Shortcut: H) */
-body.hud-hidden .hud-status,
-body.hud-hidden .gesture-badge,
-body.hud-hidden .gesture-guide,
-body.hud-hidden .fps-badge {
-  opacity: 0;
-  pointer-events: none;
-}
-
-body.hud-hidden .control-bar {
-  display: none;
 }
