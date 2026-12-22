@@ -118,6 +118,29 @@ const ctx = asciiCanvas.getContext("2d");
 const startCamBtn = document.getElementById("startCamBtn");
 const cameraPlaceholder = document.getElementById("cameraPlaceholder");
 const holdFill = document.getElementById("holdFill");
+const namePrompt = document.getElementById("namePrompt");
+const recipientNameInput = document.getElementById("recipientNameInput");
+
+let recipientName = (() => {
+  const raw = new URLSearchParams(location.search).get("nama") || "";
+  return raw.trim().slice(0, 28);
+})();
+if (recipientNameInput) {
+  recipientNameInput.value = recipientName;
+}
+
+function getFinaleTitle() {
+  return recipientName ? `Selamat Natal, ${recipientName}!` : "Selamat Natal!";
+}
+
+function setRecipientName(raw) {
+  const clean = typeof raw === "string" ? raw.trim().slice(0, 28) : "";
+  recipientName = clean;
+  if (recipientNameInput && recipientNameInput.value.trim().slice(0, 28) !== clean) {
+    recipientNameInput.value = clean;
+  }
+  invalidateStoryLayoutCache();
+}
 
 // Offscreen bloom layer (1/3 resolusi) untuk glow lembut tanpa shadowBlur per sel
 const bloomCanvas = document.createElement("canvas");
@@ -574,6 +597,9 @@ function resizeCanvases() {
 
   ensureZBuffer(gridCols * gridRows);
   invalidateStoryLayoutCache();
+  if (story.step === 0 && !cameraRunning && !cameraConnecting && namePrompt && !namePrompt.classList.contains("is-hidden")) {
+    syncNamePromptVisibility(computeStoryOverlayMetrics());
+  }
 }
 
 /* ==========================================================================
@@ -597,6 +623,21 @@ function updateUI() {
     startCamBtn.classList.remove("is-on");
     startCamBtn.setAttribute("aria-pressed", "false");
   }
+  syncNamePromptVisibility();
+}
+
+function syncNamePromptVisibility(metrics = null) {
+  if (!namePrompt) return;
+  const show = story.step === 0 && !cameraRunning && !cameraConnecting;
+  namePrompt.classList.toggle("is-hidden", !show);
+  if (!show) return;
+  const m = metrics || computeStoryOverlayMetrics();
+  if (!m) return;
+  const promptH = namePrompt.offsetHeight || 38;
+  const topPx = clamp(Math.round(m.y + m.h + 10), 8, Math.max(8, viewH - promptH - 8));
+  const widthPx = Math.round(clamp(m.w * 0.78, 210, 300));
+  namePrompt.style.setProperty("--name-top", `${topPx}px`);
+  namePrompt.style.setProperty("--name-w", `${widthPx}px`);
 }
 
 function ensureAudioCtx() {
@@ -3099,7 +3140,7 @@ const STORY_COPY = {
   },
   7: {
     tag: "✦ ❄ ★ NATAL 2026 ★ ❄ ✦",
-    title: "Selamat Natal, Ribak!",
+    title: "Selamat Natal!",
     body: "Semoga malam ini penuh damai, tawa hangat, dan keajaiban kecil yang tak terlupakan.",
     hint: "Taburkan salju: arahkan jari ke bawah · [M] Musik · [R] Ulang",
   },
@@ -3163,12 +3204,13 @@ function invalidateStoryLayoutCache() {
 }
 
 function computeStoryOverlayMetrics() {
-  const key = `${story.step}:${viewW}:${viewH}`;
+  const key = `${story.step}:${viewW}:${viewH}:${story.step === 7 ? recipientName : ""}`;
   if (cachedStoryMetrics && cachedStoryMetricsKey === key) {
     return cachedStoryMetrics;
   }
   const copy = STORY_COPY[story.step] || STORY_COPY[0];
   const isFinale = story.step === 7;
+  const titleText = isFinale ? getFinaleTitle() : copy.title;
   const isPortraitCompact = viewW < 480;
   const isWideSky = viewW >= 860 || (viewW > viewH * 1.22 && viewW >= 500);
   const fontPx = clamp(viewW / (isPortraitCompact ? 38 : 48), 9.2, 12.5);
@@ -3198,8 +3240,11 @@ function computeStoryOverlayMetrics() {
     maxCardW = Math.min(isFinale ? 350 : 340, Math.max(210, viewW - 16));
   }
 
+  const titleFontPx = Math.round(fontPx * (isFinale ? 1.20 : 1.08));
+  const titleCharW = titleFontPx * 0.61;
   const maxInnerChars = Math.max(24, Math.floor((maxCardW - padX * 2) / charW));
-  const titleLines = wrapStoryLines(copy.title, maxInnerChars);
+  const maxTitleChars = Math.max(18, Math.floor((maxCardW - padX * 2) / titleCharW));
+  const titleLines = wrapStoryLines(titleText, maxTitleChars);
   const bodyLines = wrapStoryLines(copy.body, maxInnerChars);
   const hasHint = Boolean(copy.hint);
   const hintMaxChars = Math.max(24, Math.floor((maxCardW - padX * 2) / (charW * 0.86)));
@@ -3207,13 +3252,15 @@ function computeStoryOverlayMetrics() {
   const allLines = hasHint
     ? [copy.tag, ...titleLines, ...bodyLines, ...hintLines]
     : [copy.tag, ...titleLines, ...bodyLines];
-  const longest = allLines.reduce((m, s) => Math.max(m, s.length), 16);
+  const longestTitlePx = titleLines.reduce((m, s) => Math.max(m, s.length * titleCharW), 0);
+  const longestBodyPx = [copy.tag, ...bodyLines].reduce((m, s) => Math.max(m, s.length * charW), 16 * charW);
+  const longestHintPx = hintLines.reduce((m, s) => Math.max(m, s.length * charW * 0.86), 0);
+  const longestPx = Math.max(longestTitlePx, longestBodyPx, longestHintPx);
 
   const cardW = Math.min(
     maxCardW,
-    Math.max(Math.min(maxCardW, 220), Math.ceil(longest * charW + padX * 2))
+    Math.max(Math.min(maxCardW, 220), Math.ceil(longestPx + padX * 2))
   );
-  const titleFontPx = Math.round(fontPx * (isFinale ? 1.20 : 1.08));
   const lineH = Math.round(fontPx * (isPortraitCompact ? 1.20 : 1.32));
   const hintLineH = Math.round(fontPx * (isPortraitCompact ? 1.08 : 1.18));
   const titleH = Math.round(titleFontPx * (isPortraitCompact ? 1.16 : 1.28));
@@ -3230,7 +3277,7 @@ function computeStoryOverlayMetrics() {
   let y;
   if (story.step === 0) {
     x = Math.round((viewW - cardW) * 0.5);
-    y = Math.round((viewH - cardH) * 0.45);
+    y = Math.round(Math.max(4, (viewH - cardH - 52) * 0.45));
   } else if (isWideSky) {
     const margin = viewW >= 900 ? 22 : 10;
     x = Math.round(viewW - cardW - margin);
@@ -3611,7 +3658,23 @@ window.addEventListener("pointerdown", () => {
   maybeAutoStartBgm();
 });
 
+if (recipientNameInput) {
+  recipientNameInput.addEventListener("input", () => {
+    setRecipientName(recipientNameInput.value);
+  });
+  recipientNameInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      recipientNameInput.blur();
+    }
+  });
+}
+
 window.addEventListener("keydown", (e) => {
+  const target = e.target;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
+    return;
+  }
   const key = e.key.toLowerCase();
   if (key === "m") {
     bgmAutoStarted = true;
@@ -3653,8 +3716,12 @@ if (new URLSearchParams(location.search).has("debug")) {
       story.cooldown = 0;
       story.waitTreeDone = false;
       story.alpha = 1;
+      syncNamePromptVisibility();
     },
     getStoryOverlayMetrics: () => computeStoryOverlayMetrics(),
+    setRecipientName,
+    getFinaleTitle,
+    updateUI,
     handScale,
     isFingerExtended,
     isThumbExtended,

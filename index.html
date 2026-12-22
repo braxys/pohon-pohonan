@@ -7,7 +7,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <title>ASCII Hand-Gesture Christmas Tree</title>
-  <link rel="stylesheet" href="./style.css?v=20261222x" />
+  <link rel="stylesheet" href="./style.css?v=20261222y" />
 </head>
 <body>
   <main class="app-shell">
@@ -35,10 +35,22 @@
     <section class="scene-panel" aria-label="Kanvas Seni ASCII Pohon Natal">
       <div class="ascii-stage">
         <canvas id="asciiCanvas"></canvas>
+        <div id="namePrompt" class="name-prompt">
+          <input
+            id="recipientNameInput"
+            class="name-input"
+            type="text"
+            maxlength="28"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Tulis nama panggilanmu"
+            aria-label="Tulis nama panggilanmu"
+          />
+        </div>
       </div>
     </section>
   </main>
 
-  <script type="module" src="./app.js?v=20261222x"></script>
+  <script type="module" src="./app.js?v=20261222y"></script>
 </body>
 </html>
