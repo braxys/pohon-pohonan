@@ -1,0 +1,519 @@
+:root {
+  --bg-deep: #04050a;
+  --bg-camera: #0d1018;
+  --surface-glass: rgba(10, 14, 26, 0.72);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --text-main: #f4f7ff;
+  --text-muted: #98a4be;
+  --accent-green: #39e58c;
+  --accent-gold: #ffd97d;
+  --accent-cyan: #2cf2ff;
+  --accent-pink: #ff5fd2;
+  --font-mono: 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', Consolas, 'Courier New', monospace;
+  --font-ui: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  background-color: var(--bg-deep);
+  color: var(--text-main);
+  font-family: var(--font-ui);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  width: 100%;
+  height: 100dvh;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-deep);
+  position: relative;
+}
+
+/* Desktop / tablet: panggung 9:16 tetap proporsional & tidak melebar */
+@media (min-width: 721px) and (min-height: 561px) {
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background:
+      radial-gradient(circle at 30% 20%, rgba(28, 44, 78, 0.28) 0%, transparent 45%),
+      radial-gradient(circle at 75% 80%, rgba(16, 62, 46, 0.22) 0%, transparent 50%),
+      #04050a;
+  }
+
+  .app-shell {
+    width: min(calc(100vw - 24px), calc(min(94dvh, 960px) * 9 / 16));
+    height: auto;
+    aspect-ratio: 9 / 16;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 20px;
+    overflow: hidden;
+    box-shadow: 0 28px 90px rgba(0, 0, 0, 0.8), 0 0 1px rgba(255, 255, 255, 0.2);
+  }
+}
+
+/* Top 34%: Webcam feed + MediaPipe 21-point hand skeleton */
+.camera-panel {
+  position: relative;
+  flex: 0 0 34%;
+  width: 100%;
+  min-height: 0;
+  background-color: var(--bg-camera);
+  overflow: hidden;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#webcam,
+#skeletonCanvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+#skeletonCanvas {
+  pointer-events: none;
+  z-index: 2;
+}
+
+.camera-placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(36, 48, 72, 0.72) 0%, rgba(9, 12, 20, 0.98) 72%);
+  color: var(--text-main);
+  z-index: 3;
+  transition: opacity 0.4s ease;
+}
+
+.camera-placeholder.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.placeholder-icon {
+  font-size: 1.8rem;
+  color: var(--accent-gold);
+  text-shadow: 0 0 16px rgba(255, 217, 125, 0.7);
+  animation: pulseStar 2.6s ease-in-out infinite;
+}
+
+.placeholder-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.camera-placeholder .hint {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+@keyframes pulseStar {
+  0%, 100% { transform: scale(1); opacity: 0.82; }
+  50% { transform: scale(1.14); opacity: 1; }
+}
+
+.hud-status,
+.gesture-badge {
+  position: absolute;
+  top: 10px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(10, 14, 24, 0.84);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.02em;
+  color: var(--text-main);
+  transition: opacity 0.25s ease;
+}
+
+.hud-status {
+  left: 10px;
+}
+
+.gesture-badge {
+  right: 10px;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  color: var(--accent-gold);
+}
+
+.hold-track {
+  width: 78px;
+  height: 2.5px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.hold-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent-cyan), var(--accent-green));
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.06s linear;
+}
+
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--accent-gold);
+  box-shadow: 0 0 8px var(--accent-gold);
+  flex-shrink: 0;
+}
+
+.status-dot.active {
+  background-color: var(--accent-green);
+  box-shadow: 0 0 8px var(--accent-green);
+}
+
+.status-dot.error {
+  background-color: #ff5c77;
+  box-shadow: 0 0 8px #ff5c77;
+}
+
+.gesture-guide {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 8px;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  transition: opacity 0.25s ease;
+}
+
+.gesture-guide span {
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: rgba(8, 12, 22, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: var(--text-muted);
+  font-size: 0.62rem;
+  font-family: var(--font-mono);
+  backdrop-filter: blur(6px);
+  transition: all 0.25s ease;
+}
+
+.gesture-guide span.active {
+  color: var(--accent-green);
+  border-color: rgba(57, 229, 140, 0.55);
+  background: rgba(57, 229, 140, 0.14);
+}
+
+/* Bottom 66%: ASCII Christmas Tree Canvas + static control bar */
+.scene-panel {
+  position: relative;
+  flex: 1 1 66%;
+  width: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-deep);
+  overflow: hidden;
+}
+
+.ascii-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+#asciiCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fps-badge {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  z-index: 4;
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  color: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+  transition: opacity 0.25s ease;
+}
+
+.control-bar {
+  flex: 0 0 auto;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+  background: rgba(9, 12, 20, 0.92);
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  transition: opacity 0.25s ease;
+}
+
+.btn {
+  appearance: none;
+  border: 1px solid var(--border-subtle);
+  background: rgba(255, 255, 255, 0.055);
+  color: var(--text-main);
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  line-height: 1.25;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.1s ease, color 0.15s ease;
+}
+
+.btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.btn:active {
+  transform: scale(0.95);
+}
+
+.btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.btn.is-on {
+  border-color: rgba(57, 229, 140, 0.65);
+  color: var(--accent-green);
+  background: rgba(57, 229, 140, 0.16);
+}
+
+.btn-primary {
+  border-color: rgba(44, 242, 255, 0.55);
+  background: rgba(44, 242, 255, 0.14);
+  color: var(--accent-cyan);
+  font-weight: 600;
+}
+
+.btn-accent {
+  border-color: rgba(255, 95, 210, 0.5);
+  background: rgba(255, 95, 210, 0.12);
+  color: var(--accent-pink);
+  font-weight: 600;
+}
+
+.btn-ghost {
+  color: var(--text-muted);
+}
+
+.file-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+@media (max-width: 380px) {
+  .btn {
+    padding: 4px 5px;
+    font-size: 0.58rem;
+  }
+}
+
+/* Desktop landscape: panggung penuh memenuhi layar, kamera jadi kotak kecil PiP di pojok kiri atas */
+@media (min-width: 721px) and (min-height: 561px) and (orientation: landscape) {
+  body {
+    background: var(--bg-deep);
+  }
+
+  .app-shell {
+    width: 100vw;
+    height: 100dvh;
+    aspect-ratio: auto;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .camera-panel {
+    position: fixed;
+    top: clamp(12px, 2vh, 24px);
+    left: clamp(12px, 2vw, 24px);
+    right: auto;
+    bottom: auto;
+    z-index: 40;
+    flex: none;
+    width: clamp(180px, 16vw, 240px);
+    height: auto;
+    aspect-ratio: 4 / 3;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 14px;
+    background-color: #0a0c13;
+    box-shadow:
+      0 14px 40px rgba(0, 0, 0, 0.62),
+      0 0 0 1px rgba(0, 0, 0, 0.45),
+      0 0 24px rgba(44, 242, 255, 0.08);
+  }
+
+  .camera-placeholder {
+    padding: 26px 10px 30px;
+    gap: 3px;
+  }
+
+  .placeholder-icon {
+    font-size: 1rem;
+  }
+
+  .placeholder-title {
+    font-size: 0.64rem;
+    line-height: 1.25;
+  }
+
+  .camera-placeholder .hint {
+    font-size: 0.52rem;
+    line-height: 1.3;
+  }
+
+  .camera-placeholder .hint strong {
+    white-space: nowrap;
+  }
+
+  .hud-status {
+    top: 7px;
+    left: 7px;
+    max-width: calc(100% - 14px);
+    gap: 5px;
+    padding: 3px 7px;
+    font-size: 0.54rem;
+  }
+
+  #statusText {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .gesture-badge {
+    top: auto;
+    right: 7px;
+    bottom: 7px;
+    max-width: calc(100% - 14px);
+    gap: 2px;
+    padding: 3px 7px;
+    font-size: 0.54rem;
+  }
+
+  #gestureLabel {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hold-track {
+    width: 52px;
+  }
+
+  /* Panduan 5 gestur tidak muat di kotak kecil; badge kanan bawah sudah menunjukkan gestur aktif */
+  .gesture-guide {
+    display: none;
+  }
+}
+
+/* Landscape phone: kamera di kiri (34%), kanvas di kanan (66%) */
+@media (orientation: landscape) and (max-height: 560px) and (max-width: 1000px) {
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .app-shell {
+    width: 100vw;
+    height: 100dvh;
+    aspect-ratio: auto;
+    flex-direction: row;
+    border: none;
+    border-radius: 0;
+  }
+
+  .camera-panel {
+    flex: 0 0 34%;
+    height: 100%;
+    border-bottom: none;
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+  }
+
+  .scene-panel {
+    flex: 1 1 66%;
+    height: 100%;
+  }
+
+  .control-bar {
+    padding: 3px 5px;
+    gap: 2px;
+  }
+
+  .btn {
+    padding: 3px 5px;
+    font-size: 0.58rem;
+  }
+
+  .gesture-guide span {
+    padding: 2px 5px;
+    font-size: 0.55rem;
+  }
+
+  .hud-status,
+  .gesture-badge {
+    font-size: 0.6rem;
+    padding: 4px 8px;
+  }
+}
+
+/* Clean recording mode (Shortcut: H) */
+body.hud-hidden .hud-status,
+body.hud-hidden .gesture-badge,
+body.hud-hidden .gesture-guide,
+body.hud-hidden .fps-badge {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.hud-hidden .control-bar {
+  display: none;
+}

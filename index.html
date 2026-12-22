@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <title>ASCII Hand-Gesture Christmas Tree</title>
+  <link rel="stylesheet" href="./style.css?v=20261222u" />
+</head>
+<body>
+  <main class="app-shell">
+    <!-- Panel Atas (~34%): Webcam + Overlay Skeleton Tangan MediaPipe -->
+    <section class="camera-panel" aria-label="Kamera dan Deteksi Gestur Tangan">
+      <video id="webcam" autoplay playsinline muted></video>
+      <canvas id="skeletonCanvas"></canvas>
+
+      <div id="cameraPlaceholder" class="camera-placeholder">
+        <div class="placeholder-icon" aria-hidden="true">✦</div>
+        <p class="placeholder-title">Aktifkan Kamera untuk Kontrol Gestur</p>
+        <p class="hint">Atau tekan <strong>Auto Demo (D)</strong> / <strong>1–6</strong> di bawah</p>
+      </div>
+
+      <div id="hudStatus" class="hud-status">
+        <span id="statusDot" class="status-dot"></span>
+        <span id="statusText">Siap (Mode Demo/Keyboard)</span>
+      </div>
+
+      <div id="gestureBadge" class="gesture-badge">
+        <span id="gestureLabel">Gestur: —</span>
+        <div class="hold-track" aria-hidden="true">
+          <div id="holdFill" class="hold-fill"></div>
+        </div>
+      </div>
+
+      <div id="gestureGuide" class="gesture-guide" aria-hidden="true">
+        <span data-stage-hint="ground">✋ 1 Buka</span>
+        <span data-stage-hint="build">✋☝️ Sihir</span>
+        <span data-stage-hint="star">🫰 Bintang</span>
+        <span data-stage-hint="lights">☝️ Putar</span>
+        <span data-stage-hint="gifts">🫶 2 Buka</span>
+        <span data-stage-hint="reindeer">🦌 Hati</span>
+      </div>
+    </section>
+
+    <!-- Panel Bawah (~66%): Kanvas 3D ASCII Christmas Tree -->
+    <section class="scene-panel" aria-label="Kanvas Seni ASCII Pohon Natal">
+      <div class="ascii-stage">
+        <canvas id="asciiCanvas"></canvas>
+        <div id="fpsBadge" class="fps-badge" aria-hidden="true">60 FPS</div>
+      </div>
+
+      <div id="controlBar" class="control-bar">
+        <button id="startCamBtn" type="button" class="btn btn-primary">Kamera</button>
+        <button id="demoBtn" type="button" class="btn btn-accent" title="Shortcut: D">Auto Demo</button>
+        <button type="button" class="btn" data-action="ground" title="Shortcut: 1">1</button>
+        <button type="button" class="btn" data-action="build" title="Shortcut: 2">2</button>
+        <button type="button" class="btn" data-action="star" title="Shortcut: 3">3</button>
+        <button type="button" class="btn" data-action="lights" title="Shortcut: 4">4</button>
+        <button type="button" class="btn" data-action="gifts" title="Shortcut: 5">5</button>
+        <button type="button" class="btn" data-action="reindeer" title="Shortcut: 6">6</button>
+        <button id="audioBtn" type="button" class="btn" title="Shortcut: M">♪ Musik</button>
+        <label class="btn btn-ghost file-btn" title="Pilih file MP3 lokal (opsional)">
+          MP3
+          <input id="mp3Input" type="file" accept="audio/*" hidden />
+        </label>
+        <button type="button" class="btn btn-ghost" data-action="reset" title="Shortcut: R">Reset</button>
+        <button id="hideHudBtn" type="button" class="btn btn-ghost" title="Shortcut: H">Hide</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js?v=20261222u"></script>
+</body>
+</html>
