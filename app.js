@@ -186,7 +186,16 @@ const story = {
   cooldown: 0,
   waitTreeDone: false,
   alpha: 0.05,
+  poseOpen: false,
+  poseStep: 0,
 };
+
+function syncPoseDropdownForStep() {
+  if (story.poseStep !== story.step) {
+    story.poseStep = story.step;
+    story.poseOpen = false;
+  }
+}
 
 const gestureHold = {
   current: null,
@@ -927,6 +936,8 @@ function resetScene() {
   story.cooldown = 0;
   story.waitTreeDone = false;
   story.alpha = 0.05;
+  story.poseOpen = false;
+  story.poseStep = story.step;
   resetSpinTrackers();
   stopAllSfx();
   resetGestureHold();
@@ -3167,6 +3178,7 @@ function advanceStory(dt) {
         story.phase = "finale";
       }
       story.cooldown = 0;
+      syncPoseDropdownForStep();
     }
     return;
   }
@@ -3450,6 +3462,495 @@ function drawStoryOverlay() {
   ctx.restore();
 }
 
+const GESTURE_PREVIEW_META = {
+  1: { kind: "open_palm", label: "1 Telapak Terbuka", hands: 1 },
+  2: { kind: "magic_build", label: "Tahan 1 Tangan + Putar Telunjuk", hands: 2 },
+  3: { kind: "finger_heart", label: "Silang Jempol & Telunjuk", hands: 1 },
+  4: { kind: "spin_index", label: "Putar 1 Telunjuk Melingkar", hands: 1 },
+  5: { kind: "two_open_palms", label: "2 Telapak Terbuka", hands: 2 },
+  6: { kind: "heart", label: "Bentuk Hati 2 Tangan", hands: 2 },
+};
+
+function computeGesturePreviewMetrics() {
+  syncPoseDropdownForStep();
+  const isWideSky = viewW >= 860 || (viewW > viewH * 1.22 && viewW >= 500);
+  const isDesktopLayout = viewW >= 721 && viewH >= 561 && isWideSky;
+  const headerH = 26;
+  if (!isDesktopLayout || story.step < 1 || story.step > 6) {
+    return {
+      active: false,
+      visible: false,
+      open: false,
+      step: story.step,
+      x: 0,
+      y: 0,
+      w: 0,
+      h: 0,
+      headerH,
+      viewW,
+      viewH,
+      label: "",
+      hands: [],
+    };
+  }
+  const m = computeStoryOverlayMetrics();
+  const meta = GESTURE_PREVIEW_META[story.step];
+  const open = Boolean(story.poseOpen);
+  const pw = m.w;
+  const expandedH = clamp(Math.round(viewH * 0.175), 112, 148);
+  const ph = open ? expandedH : headerH;
+  const gap = 8;
+  const px = m.x;
+  const py = m.y + m.h + gap;
+  if (py + expandedH > viewH - 8) {
+    return {
+      active: false,
+      visible: false,
+      open: false,
+      step: story.step,
+      x: 0,
+      y: 0,
+      w: 0,
+      h: 0,
+      headerH,
+      viewW,
+      viewH,
+      label: "",
+      hands: [],
+    };
+  }
+  return {
+    active: true,
+    visible: story.alpha > 0.01,
+    open,
+    step: story.step,
+    kind: meta.kind,
+    label: meta.label,
+    handCount: meta.hands,
+    x: px,
+    y: py,
+    w: pw,
+    h: ph,
+    headerH,
+    fontPx: m.fontPx,
+    padX: m.padX,
+    viewW,
+    viewH,
+  };
+}
+
+function getPoseToggleHitRect() {
+  const m = computeGesturePreviewMetrics();
+  if (!m.active || !m.visible || story.phase !== "prompt") return null;
+  const floatY = Math.sin(state.time * 1.65) * 2.5;
+  return {
+    x: m.x,
+    y: m.y + floatY,
+    w: m.w,
+    h: m.headerH,
+  };
+}
+
+function isPointInPoseToggle(clientX, clientY) {
+  const rect = getPoseToggleHitRect();
+  if (!rect) return false;
+  const canvasRect = asciiCanvas.getBoundingClientRect();
+  const px = clientX - canvasRect.left;
+  const py = clientY - canvasRect.top;
+  return px >= rect.x && px <= rect.x + rect.w && py >= rect.y - 3 && py <= rect.y + rect.h + 3;
+}
+
+function buildFinger3D(mcp, lengths, splay, curls, sideBends) {
+  const pts = [{ x: mcp[0], y: mcp[1], z: mcp[2] }];
+  let px = mcp[0];
+  let py = mcp[1];
+  let pz = mcp[2];
+  let pitch = 0;
+  let lat = splay;
+  for (let i = 0; i < 3; i++) {
+    pitch += curls[i];
+    if (sideBends) lat += sideBends[i];
+    const cp = Math.cos(pitch);
+    const sp = Math.sin(pitch);
+    const dx = Math.sin(lat) * cp * lengths[i];
+    const dy = -Math.cos(lat) * cp * lengths[i];
+    const dz = sp * lengths[i];
+    px += dx;
+    py += dy;
+    pz += dz;
+    pts.push({ x: px, y: py, z: pz });
+  }
+  return pts;
+}
+
+function buildHandPose3D(poseKind, t, side = 0, mirrorX = false) {
+  const pts = new Array(21);
+  // Pergelangan & pangkal metakarpal
+  pts[0] = { x: 0, y: 0.44, z: 0 };
+  const mcpThumb = [-0.14, 0.30, 0.03];
+  const mcpIndex = [-0.15, 0.02, 0.01];
+  const mcpMiddle = [-0.02, -0.01, 0.02];
+  const mcpRing = [0.10, 0.03, 0.01];
+  const mcpPinky = [0.21, 0.10, -0.01];
+
+  const L_THUMB = [0.14, 0.12, 0.10];
+  const L_INDEX = [0.19, 0.13, 0.10];
+  const L_MIDDLE = [0.21, 0.15, 0.11];
+  const L_RING = [0.19, 0.14, 0.10];
+  const L_PINKY = [0.15, 0.11, 0.09];
+
+  let thumbCfg = { splay: -0.78, curls: [0.15, 0.12, 0.10], bends: [0.05, 0.05, 0.04] };
+  let idxCfg = { splay: -0.20, curls: [0.08, 0.10, 0.08], bends: [0, 0, 0] };
+  let midCfg = { splay: -0.02, curls: [0.08, 0.10, 0.08], bends: [0, 0, 0] };
+  let rngCfg = { splay: 0.14, curls: [0.10, 0.12, 0.10], bends: [0, 0, 0] };
+  let pnkCfg = { splay: 0.32, curls: [0.12, 0.14, 0.12], bends: [0, 0, 0] };
+
+  let yaw = Math.sin(t * 1.35 + side * 0.6) * 0.24;
+  let pitch = Math.cos(t * 1.05 + side * 0.4) * 0.09;
+  let roll = 0;
+  let offsetX = 0;
+  let offsetY = 0;
+  let offsetZ = 0;
+
+  if (poseKind === "open_palm" || poseKind === "two_open_palms") {
+    const breath = Math.sin(t * 2.1 + side * 0.8) * 0.04;
+    thumbCfg = { splay: -0.82 - breath, curls: [0.12, 0.10, 0.08], bends: [0.04, 0.03, 0.02] };
+    idxCfg.splay = -0.26 - breath;
+    midCfg.splay = -0.03;
+    rngCfg.splay = 0.17 + breath * 0.7;
+    pnkCfg.splay = 0.36 + breath;
+    if (poseKind === "two_open_palms") {
+      yaw = side * (0.18 + Math.sin(t * 1.6) * 0.08);
+      roll = side * 0.06;
+    }
+  } else if (poseKind === "spin_index") {
+    thumbCfg = { splay: -0.28, curls: [0.75, 0.65, 0.55], bends: [0.22, 0.22, 0.18] };
+    idxCfg = { splay: -0.04, curls: [0.06, 0.08, 0.06], bends: [0, 0, 0] };
+    midCfg = { splay: 0.02, curls: [1.18, 1.35, 1.05], bends: [0, 0, 0] };
+    rngCfg = { splay: 0.12, curls: [1.22, 1.38, 1.08], bends: [0, 0, 0] };
+    pnkCfg = { splay: 0.24, curls: [1.20, 1.32, 1.05], bends: [0, 0, 0] };
+    const ang = t * 3.1;
+    offsetX = Math.cos(ang) * 0.12;
+    offsetY = Math.sin(ang) * 0.08;
+    offsetZ = Math.sin(ang) * 0.08;
+    yaw = -0.18 + Math.cos(ang) * 0.14;
+    pitch = 0.08 + Math.sin(ang) * 0.08;
+  } else if (poseKind === "finger_heart") {
+    // Sedikit menyerong 3D agar persilangan jempol-telunjuk tampak jelas membentuk hati
+    yaw = -0.36 + Math.sin(t * 1.3) * 0.14;
+    pitch = 0.08 + Math.cos(t * 1.1) * 0.05;
+    roll = -0.06;
+    idxCfg = { splay: -0.22, curls: [0.20, 0.30, 0.24], bends: [0.06, 0.08, 0.08] };
+    thumbCfg = { splay: -0.34, curls: [0.16, 0.14, 0.10], bends: [0.20, 0.18, 0.14] };
+    midCfg = { splay: 0.02, curls: [1.18, 1.34, 1.05], bends: [0, 0, 0] };
+    rngCfg = { splay: 0.14, curls: [1.22, 1.38, 1.08], bends: [0, 0, 0] };
+    pnkCfg = { splay: 0.26, curls: [1.20, 1.32, 1.05], bends: [0, 0, 0] };
+  } else if (poseKind === "heart") {
+    // Tangan kanan (thumb di sisi -x mengarah ke tengah): telunjuk melengkung di atas, jempol ke bawah-tengah
+    yaw = -0.22 + Math.sin(t * 1.35) * 0.08;
+    pitch = 0.06 + Math.cos(t * 1.1) * 0.05;
+    roll = -0.34;
+    thumbCfg = { splay: -0.82, curls: [0.14, 0.22, 0.18], bends: [0.16, 0.22, 0.18] };
+    idxCfg = { splay: -0.10, curls: [0.34, 0.56, 0.56], bends: [-0.26, -0.30, -0.26] };
+    midCfg = { splay: 0.02, curls: [0.44, 0.62, 0.58], bends: [-0.22, -0.26, -0.22] };
+    rngCfg = { splay: 0.14, curls: [0.54, 0.68, 0.60], bends: [-0.16, -0.20, -0.16] };
+    pnkCfg = { splay: 0.26, curls: [0.62, 0.72, 0.62], bends: [-0.10, -0.14, -0.12] };
+  }
+
+  const fThumb = buildFinger3D(mcpThumb, L_THUMB, thumbCfg.splay, thumbCfg.curls, thumbCfg.bends);
+  const fIdx = buildFinger3D(mcpIndex, L_INDEX, idxCfg.splay, idxCfg.curls, idxCfg.bends);
+  const fMid = buildFinger3D(mcpMiddle, L_MIDDLE, midCfg.splay, midCfg.curls, midCfg.bends);
+  const fRng = buildFinger3D(mcpRing, L_RING, rngCfg.splay, rngCfg.curls, rngCfg.bends);
+  const fPnk = buildFinger3D(mcpPinky, L_PINKY, pnkCfg.splay, pnkCfg.curls, pnkCfg.bends);
+
+  // Khusus finger_heart: silangkan jempol & telunjuk jelas membentuk huruf V/hati
+  if (poseKind === "finger_heart") {
+    fIdx[1] = { x: -0.19, y: -0.11, z: 0.04 };
+    fIdx[2] = { x: -0.18, y: -0.21, z: 0.06 };
+    fIdx[3] = { x: -0.11, y: -0.26, z: 0.08 };
+    fThumb[1] = { x: -0.14, y: 0.12, z: 0.08 };
+    fThumb[2] = { x: -0.15, y: -0.08, z: 0.13 };
+    fThumb[3] = { x: -0.24, y: -0.24, z: 0.16 };
+  } else if (poseKind === "heart") {
+    // Pastikan lengkungan atas & pangkal bawah membentuk rongga hati simetris di tengah
+    fIdx[1] = { x: -0.16, y: -0.17, z: 0.05 };
+    fIdx[2] = { x: -0.28, y: -0.24, z: 0.09 };
+    fIdx[3] = { x: -0.40, y: -0.16, z: 0.11 };
+    fThumb[1] = { x: -0.21, y: 0.24, z: 0.04 };
+    fThumb[2] = { x: -0.32, y: 0.26, z: 0.06 };
+    fThumb[3] = { x: -0.41, y: 0.28, z: 0.07 };
+  }
+
+  for (let i = 0; i < 4; i++) {
+    pts[1 + i] = fThumb[i];
+    pts[5 + i] = fIdx[i];
+    pts[9 + i] = fMid[i];
+    pts[13 + i] = fRng[i];
+    pts[17 + i] = fPnk[i];
+  }
+
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  const cp = Math.cos(pitch);
+  const sp = Math.sin(pitch);
+  const cr = Math.cos(roll);
+  const sr = Math.sin(roll);
+
+  for (let i = 0; i < 21; i++) {
+    let { x, y, z } = pts[i];
+    // Roll (XY)
+    const rx = x * cr - y * sr;
+    const ry = x * sr + y * cr;
+    x = rx;
+    y = ry;
+    // Yaw (XZ)
+    const yx = x * cy + z * sy;
+    const yz = -x * sy + z * cy;
+    x = yx;
+    z = yz;
+    // Pitch (YZ)
+    const py2 = y * cp - z * sp;
+    const pz2 = y * sp + z * cp;
+    y = py2;
+    z = pz2;
+
+    if (mirrorX) x = -x;
+    pts[i] = {
+      x: x + offsetX,
+      y: y + offsetY,
+      z: z + offsetZ,
+    };
+  }
+  return pts;
+}
+
+function projectPreviewHand(pts3d, cx, cy, scalePx) {
+  const focal = 2.6;
+  return pts3d.map((p) => {
+    const persp = focal / Math.max(0.8, focal - p.z);
+    return {
+      x: cx + p.x * scalePx * persp,
+      y: cy + p.y * scalePx * persp,
+      z: p.z,
+    };
+  });
+}
+
+function getPreviewHandsProjected(metrics, t = state.time) {
+  const { kind, x, y, w, h } = metrics;
+  const innerTop = y + (metrics.headerH ? metrics.headerH - 2 : 22);
+  const innerBottom = y + h - 20;
+  const cy = (innerTop + innerBottom) * 0.5 + 2;
+  const availH = Math.max(40, innerBottom - innerTop);
+  const twoHands = kind === "magic_build" || kind === "two_open_palms" || kind === "heart";
+  const scalePx = Math.min(availH * 0.80, (w - 30) * (twoHands ? 0.34 : 0.60));
+  const out = [];
+
+  if (kind === "open_palm" || kind === "finger_heart" || kind === "spin_index") {
+    const raw = buildHandPose3D(kind, t, 0, false);
+    out.push({
+      role: kind === "spin_index" ? "spin" : "main",
+      points: projectPreviewHand(raw, x + w * 0.5, cy, scalePx),
+    });
+  } else if (kind === "magic_build") {
+    const leftRaw = buildHandPose3D("open_palm", t, -1, false);
+    const rightRaw = buildHandPose3D("spin_index", t, 1, false);
+    out.push({
+      role: "palm",
+      points: projectPreviewHand(leftRaw, x + w * 0.31, cy, scalePx * 0.96),
+    });
+    out.push({
+      role: "spin",
+      points: projectPreviewHand(rightRaw, x + w * 0.69, cy, scalePx * 0.96),
+    });
+  } else if (kind === "two_open_palms") {
+    const pulse = Math.sin(t * 2.1) * 0.018;
+    const leftRaw = buildHandPose3D("two_open_palms", t, -1, false);
+    const rightRaw = buildHandPose3D("two_open_palms", t, 1, true);
+    out.push({
+      role: "palm",
+      points: projectPreviewHand(leftRaw, x + w * (0.32 - pulse), cy, scalePx * 0.95),
+    });
+    out.push({
+      role: "palm",
+      points: projectPreviewHand(rightRaw, x + w * (0.68 + pulse), cy, scalePx * 0.95),
+    });
+  } else if (kind === "heart") {
+    // Tangan kiri dicerminkan agar jempol & telunjuk kedua tangan menghadap ke dalam bertemu di tengah
+    const leftRaw = buildHandPose3D("heart", t, -1, true);
+    const rightRaw = buildHandPose3D("heart", t, 1, false);
+    const gapPx = scalePx * 0.38;
+    out.push({
+      role: "heart",
+      points: projectPreviewHand(leftRaw, x + w * 0.5 - gapPx, cy + 4, scalePx * 0.92),
+    });
+    out.push({
+      role: "heart",
+      points: projectPreviewHand(rightRaw, x + w * 0.5 + gapPx, cy + 4, scalePx * 0.92),
+    });
+  }
+  return { hands: out, cy, scalePx };
+}
+
+function drawGesturePreview() {
+  const m = computeGesturePreviewMetrics();
+  if (!m.active || !m.visible) {
+    if (asciiCanvas.style.cursor === "pointer") {
+      asciiCanvas.style.cursor = "";
+    }
+    return;
+  }
+  if (story.phase !== "prompt" && asciiCanvas.style.cursor === "pointer") {
+    asciiCanvas.style.cursor = "";
+  }
+
+  const floatY = Math.sin(state.time * 1.65) * 2.5;
+  const y = m.y + floatY;
+  const cx = m.x + m.w * 0.5;
+  const twinkle = Math.sin(state.time * 3.4) > 0;
+  const railFont = `bold ${Math.round(m.fontPx * 0.80)}px 'JetBrains Mono', Consolas, monospace`;
+
+  ctx.save();
+  ctx.globalAlpha = clamp(story.alpha, 0, 1);
+
+  drawRoundedRectPath(ctx, m.x, y, m.w, m.h, 11);
+  ctx.fillStyle = "rgba(8, 12, 22, 0.34)";
+  ctx.fill();
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = "rgba(255, 217, 125, 0.24)";
+  ctx.stroke();
+
+  // Rail atas konsisten dengan kartu cerita (klik untuk buka/tutup dropdown Pose)
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.font = railFont;
+  const maxRailPx = Math.max(80, m.w - m.padX * 2);
+  const dashW = Math.max(3, ctx.measureText("─").width);
+  const arrow = m.open ? "▴" : "▾";
+  const core = ` ${twinkle ? "✦" : "*"} POSE ${arrow} `;
+  const endsW = ctx.measureText("╭" + core + "╮").width;
+  const perSide = Math.max(1, Math.floor(Math.max(0, maxRailPx - endsW) / (2 * dashW)));
+  const topRail = `╭${"─".repeat(perSide)}${core}${"─".repeat(perSide)}╮`;
+  ctx.fillStyle = m.open ? "rgba(125, 249, 255, 0.90)" : "rgba(125, 249, 255, 0.82)";
+  ctx.fillText(topRail, cx, y + m.headerH * 0.5);
+
+  if (!m.open) {
+    ctx.restore();
+    return;
+  }
+
+  ctx.beginPath();
+  ctx.moveTo(m.x + 12, y + m.headerH - 1);
+  ctx.lineTo(m.x + m.w - 12, y + m.headerH - 1);
+  ctx.strokeStyle = "rgba(255, 217, 125, 0.14)";
+  ctx.lineWidth = 1;
+  ctx.stroke();
+
+  const { hands, cy, scalePx } = getPreviewHandsProjected(
+    { ...m, y },
+    state.time
+  );
+
+  // Jejak lintasan putar untuk Tahap 2 & 4 (tepat berpusat di lintasan ujung telunjuk)
+  for (const h of hands) {
+    if (h.role !== "spin") continue;
+    const tip = h.points[8];
+    const handScalePx = m.kind === "magic_build" ? scalePx * 0.96 : scalePx;
+    const curAng = state.time * 3.1;
+    const rx = handScalePx * 0.12;
+    const ry = handScalePx * 0.08;
+    const orbitCx = tip.x - Math.cos(curAng) * rx;
+    const orbitCy = tip.y - Math.sin(curAng) * ry;
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(orbitCx, orbitCy, rx, ry, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255, 217, 125, 0.24)";
+    ctx.setLineDash([3, 3]);
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.ellipse(orbitCx, orbitCy, rx, ry, 0, curAng - 1.7, curAng);
+    ctx.strokeStyle = "rgba(125, 249, 255, 0.88)";
+    ctx.lineWidth = 1.9;
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffd97d";
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 4.0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Render tiap tangan 3D dengan proyeksi & double-stroke glow seperti skeleton kamera
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  for (const h of hands) {
+    const pts = h.points;
+    ctx.beginPath();
+    for (const [a, b] of HAND_CONNECTIONS) {
+      ctx.moveTo(pts[a].x, pts[a].y);
+      ctx.lineTo(pts[b].x, pts[b].y);
+    }
+    ctx.strokeStyle = "rgba(165, 228, 255, 0.26)";
+    ctx.lineWidth = 4.6;
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(244, 249, 255, 0.90)";
+    ctx.lineWidth = 1.7;
+    ctx.stroke();
+
+    // Sendi non-ujung jari dengan ukuran sedikit responsif kedalaman z
+    for (let idx = 0; idx < 21; idx++) {
+      if (idx === 4 || idx === 8 || idx === 12 || idx === 16 || idx === 20) continue;
+      const p = pts[idx];
+      const r = clamp(2.1 + p.z * 1.4, 1.5, 2.9);
+      ctx.fillStyle = p.z > 0.04 ? "rgba(245, 250, 255, 0.96)" : "rgba(198, 224, 248, 0.78)";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Ujung jari
+    for (const idx of [4, 8, 12, 16, 20]) {
+      const p = pts[idx];
+      const isHighlight =
+        (m.kind === "finger_heart" && (idx === 4 || idx === 8)) ||
+        (h.role === "spin" && idx === 8) ||
+        (m.kind === "heart" && (idx === 4 || idx === 8));
+      const r = isHighlight ? 3.2 : 2.6;
+      ctx.fillStyle = isHighlight ? "#ffd97d" : "#ffffff";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Aksen hati lembut untuk Tahap 3 (finger_heart) & Tahap 6 (heart)
+  if (m.kind === "finger_heart" && hands[0]) {
+    const p4 = hands[0].points[4];
+    const p8 = hands[0].points[8];
+    const hx = (p4.x + p8.x) * 0.5;
+    const hy = Math.min(p4.y, p8.y) - 10 + Math.sin(state.time * 4.2) * 1.5;
+    ctx.font = `bold ${Math.round(m.fontPx * 1.05)}px 'JetBrains Mono', Consolas, monospace`;
+    ctx.fillStyle = "rgba(255, 130, 196, 0.95)";
+    ctx.fillText("♥", hx, hy);
+  } else if (m.kind === "heart" && hands.length === 2) {
+    const hx = cx;
+    const hy = cy - scalePx * 0.04 + Math.sin(state.time * 4.2) * 1.5;
+    ctx.font = `bold ${Math.round(m.fontPx * 1.28)}px 'JetBrains Mono', Consolas, monospace`;
+    ctx.fillStyle = "rgba(255, 130, 196, 0.88)";
+    ctx.fillText("♥", hx, hy);
+  }
+
+  // Label pose singkat di bagian bawah kotak
+  ctx.font = `${Math.round(m.fontPx * 0.84)}px 'JetBrains Mono', Consolas, monospace`;
+  ctx.fillStyle = "rgba(255, 217, 125, 0.84)";
+  ctx.fillText(m.label, cx, y + m.h - 11);
+
+  ctx.restore();
+}
+
 /* ==========================================================================
  * 8. LOOP UTAMA
  * ========================================================================== */
@@ -3634,6 +4135,7 @@ function animate(now) {
   compositeBloom();
   drawSprinkleSnow(dt);
   drawStoryOverlay();
+  drawGesturePreview();
 
   requestAnimationFrame(animate);
 }
@@ -3656,6 +4158,16 @@ startCamBtn.addEventListener("click", () => {
 
 window.addEventListener("pointerdown", () => {
   maybeAutoStartBgm();
+});
+
+asciiCanvas.addEventListener("pointermove", (e) => {
+  asciiCanvas.style.cursor = isPointInPoseToggle(e.clientX, e.clientY) ? "pointer" : "";
+});
+
+asciiCanvas.addEventListener("pointerdown", (e) => {
+  if (isPointInPoseToggle(e.clientX, e.clientY)) {
+    story.poseOpen = !story.poseOpen;
+  }
 });
 
 if (recipientNameInput) {
@@ -3717,6 +4229,17 @@ if (new URLSearchParams(location.search).has("debug")) {
       story.waitTreeDone = false;
       story.alpha = 1;
       syncNamePromptVisibility();
+      syncPoseDropdownForStep();
+    },
+    setGesturePreviewOpenForTest: (open) => {
+      syncPoseDropdownForStep();
+      story.poseOpen = Boolean(open);
+    },
+    getGesturePreviewDebug: (t = state.time) => {
+      const m = computeGesturePreviewMetrics();
+      if (!m.active || !m.open) return { ...m, hands: [] };
+      const proj = getPreviewHandsProjected(m, t);
+      return { ...m, hands: proj.hands };
     },
     getStoryOverlayMetrics: () => computeStoryOverlayMetrics(),
     setRecipientName,
